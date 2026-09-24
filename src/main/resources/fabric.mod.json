@@ -1,0 +1,16 @@
+{
+  "schemaVersion": 1,
+  "id": "jinkra_danmaku",
+  "version": "${version}",
+  "name": "Jinkra弹幕姬",
+  "description": "匿名只读B站直播弹幕，在原版聊天框显示。",
+  "authors": ["Jinkra"],
+  "environment": "client",
+  "entrypoints": { "client": ["dev.jinkra.danmaku.JinkraClient"] },
+  "depends": {
+    "fabricloader": ">=0.16.14",
+    "minecraft": "1.20.1",
+    "java": ">=17",
+    "fabric-api": "*"
+  }
+}

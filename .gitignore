@@ -1,0 +1,10 @@
+.gradle/
+build/
+run/
+.idea/
+*.iml
+logs/
+*.log
+config/
+.env
+.env.*
