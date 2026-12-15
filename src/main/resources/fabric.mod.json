@@ -5,12 +5,18 @@
   "name": "Jinkra弹幕姬",
   "description": "只读B站直播弹幕（匿名或扫码登录），在原版聊天框显示。",
   "authors": ["Jinkra"],
+  "contact": { "sources": "https://github.com/Jinkra/jinkra-danmaku" },
+  "icon": "assets/jinkra_danmaku/icon.png",
   "environment": "client",
-  "entrypoints": { "client": ["dev.jinkra.danmaku.JinkraClient"] },
+  "entrypoints": {
+    "client": ["dev.jinkra.danmaku.JinkraClient"],
+    "modmenu": ["dev.jinkra.danmaku.ModMenuIntegration"]
+  },
   "depends": {
     "fabricloader": ">=0.16.14",
-    "minecraft": "1.20.1",
-    "java": ">=17",
-    "fabric-api": "*"
-  }
+    "minecraft": "${minecraft_dep}",
+    "java": "${java_dep}",
+    "fabric-api": "${fabric_api_min}"
+  },
+  "suggests": { "modmenu": "*" }
 }

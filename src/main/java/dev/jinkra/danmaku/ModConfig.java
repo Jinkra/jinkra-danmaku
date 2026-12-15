@@ -9,6 +9,7 @@ import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
+import java.util.Arrays;
 
 public final class ModConfig {
     private static final Gson GSON = new GsonBuilder().setPrettyPrinting().create();
@@ -22,10 +23,20 @@ public final class ModConfig {
     public volatile boolean superChatNotice = true;
     public volatile int messagesPerTick = 10;
     public volatile int usernameColor = 0xFFFFFF;
+    /** 在用户名前显示粉丝勋章。 */
+    public volatile boolean showMedal = true;
+    /** 礼物连击合并窗口（秒），0 表示逐条显示。 */
+    public volatile int giftMergeSeconds = 3;
+    /** 记住扫码登录（仅 Windows，使用系统 DPAPI 加密保存）。 */
+    public volatile boolean rememberLogin = false;
     public MessageStyle[] styles = defaults();
     public static MessageStyle[] defaults() {
-        return new MessageStyle[]{new MessageStyle(0xFFFFFF), new MessageStyle(0x55FF55),
-            new MessageStyle(0xFFAA00), new MessageStyle(0xAA0000), new MessageStyle(0xAA00AA), new MessageStyle(0xFF8800)};
+        MessageStyle[] styles = new MessageStyle[MessageParser.CATEGORY_COUNT];
+        for (int i = 0; i < styles.length; i++) styles[i] = new MessageStyle(MessageParser.COLORS[i]);
+        // 进场和点赞在热门直播间极其频繁，默认关闭。
+        styles[MessageParser.ENTER].enabled = false;
+        styles[MessageParser.LIKE].enabled = false;
+        return styles;
     }
     public static final class MessageStyle {
         public volatile boolean enabled = true, bold = false, italic = false, underline = false;
@@ -36,8 +47,14 @@ public final class ModConfig {
     }
     public void normalize() {
         MessageStyle[] fallback = defaults();
-        if (styles == null || styles.length != 6) styles = fallback;
-        for (int i = 0; i < 6; i++) {
+        if (styles == null) styles = fallback;
+        if (styles.length != fallback.length) {
+            // 旧版只有6类：保留已有设置，新增分类使用默认值。
+            MessageStyle[] resized = Arrays.copyOf(styles, fallback.length);
+            for (int i = styles.length; i < resized.length; i++) resized[i] = fallback[i];
+            styles = resized;
+        }
+        for (int i = 0; i < styles.length; i++) {
             if (styles[i] == null) styles[i] = fallback[i];
             styles[i].color &= 0xFFFFFF;
             // 仅迁移旧版文件：1.0/1.1 没有 bodyColor 字段，曾以 0 或白色占位。
@@ -45,6 +62,7 @@ public final class ModConfig {
             styles[i].bodyColor &= 0xFFFFFF;
         }
         messagesPerTick = Math.max(1, Math.min(30, messagesPerTick));
+        giftMergeSeconds = Math.max(0, Math.min(10, giftMergeSeconds));
         if (configVersion < CURRENT_VERSION && usernameColor == 0) usernameColor = 0xFFFFFF;
         usernameColor &= 0xFFFFFF;
         if (roomId == null) roomId = "";

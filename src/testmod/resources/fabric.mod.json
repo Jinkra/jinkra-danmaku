@@ -1,0 +1,9 @@
+{
+  "schemaVersion": 1,
+  "id": "jinkra_testmod",
+  "version": "0.0.0",
+  "name": "Jinkra弹幕姬 自动化测试",
+  "environment": "client",
+  "entrypoints": { "client": ["dev.jinkra.danmaku.test.AutoTest"] },
+  "depends": { "jinkra_danmaku": "*" }
+}

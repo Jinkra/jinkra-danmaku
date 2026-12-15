@@ -38,7 +38,7 @@ class RegressionTest {
         Path path = dir.resolve("partial.json");
         Files.writeString(path, "{\"configVersion\":2,\"styles\":[{\"color\":1},{\"color\":2},{\"color\":3},{\"color\":4},{\"color\":5},{\"color\":6}]}");
         ModConfig loaded = ModConfig.load(path);
-        for (ModConfig.MessageStyle style : loaded.styles) assertTrue(style.enabled);
+        for (int i = 0; i < 6; i++) assertTrue(loaded.styles[i].enabled, "文件中已有的分类缺少 enabled 字段时应保持开启");
         assertEquals(0xE0E0E0, loaded.styles[2].bodyColor);
     }
 
@@ -57,12 +57,12 @@ class RegressionTest {
     }
 
     @Test void stylePreviewSampleHasSeparateTitleNameAndBody() {
-        for (int category = 0; category < 6; category++) {
+        for (int category = 0; category < MessageParser.CATEGORY_COUNT; category++) {
             MessageParser.Line line = MessageParser.sample(category);
             assertEquals(category, line.category());
             assertFalse(line.title().isEmpty());
             assertFalse(line.name().isEmpty());
-            assertEquals(line.title() + line.name() + line.body(), line.text());
+            assertEquals(line.title() + line.medal() + line.name() + line.body(), line.text());
         }
     }
 

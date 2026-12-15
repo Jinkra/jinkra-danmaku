@@ -1,32 +1,87 @@
 plugins {
-    id 'fabric-loom' version '1.10.5'
-    id 'maven-publish'
+    id 'fabric-loom' version '1.10.5' apply false
 }
-version = '1.1.5'
-group = 'dev.jinkra'
-base { archivesName = 'jinkra-danmaku' }
-repositories { mavenCentral() }
-dependencies {
-    minecraft 'com.mojang:minecraft:1.20.1'
-    mappings 'net.fabricmc:yarn:1.20.1+build.10:v2'
-    modImplementation 'net.fabricmc:fabric-loader:0.16.14'
-    modImplementation fabricApi.module('fabric-api-base', '0.92.5+1.20.1')
-    modImplementation fabricApi.module('fabric-key-binding-api-v1', '0.92.5+1.20.1')
-    modImplementation fabricApi.module('fabric-lifecycle-events-v1', '0.92.5+1.20.1')
-    implementation 'org.brotli:dec:0.1.2'
-    include 'org.brotli:dec:0.1.2'
-    implementation 'com.google.zxing:core:3.5.3'
-    include 'com.google.zxing:core:3.5.3'
-    implementation 'com.google.protobuf:protobuf-java:3.25.8'
-    include 'com.google.protobuf:protobuf-java:3.25.8'
-    testImplementation 'org.junit.jupiter:junit-jupiter:5.11.4'
-    testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
+
+subprojects {
+    apply plugin: 'fabric-loom'
+    def mc = project.name
+    def javaVersion = (project.java_version as String) as int
+    version = "${rootProject.mod_version}+mc${mc}"
+    group = 'dev.jinkra'
+    base { archivesName = 'jinkra-danmaku' }
+
+    repositories {
+        mavenCentral()
+        maven { url = 'https://maven.terraformersmc.com/releases/' }
+    }
+
+    sourceSets {
+        main {
+            java.srcDirs = [rootProject.file('src/main/java'), 'src/main/java']
+            resources.srcDirs = [rootProject.file('src/main/resources')]
+        }
+        test { java.srcDirs = [rootProject.file('src/test/java')] }
+        // 仅开发运行用的自动化测试模组（截图、注入事件），不进入发布 jar。
+        testmod {
+            java.srcDirs = [rootProject.file('src/testmod/java'), 'src/testmod/java']
+            resources.srcDirs = [rootProject.file('src/testmod/resources')]
+            compileClasspath += main.compileClasspath + main.output
+            runtimeClasspath += main.runtimeClasspath + main.output
+        }
+    }
+
+    loom {
+        mods {
+            jinkra_danmaku { sourceSet sourceSets.main }
+            jinkra_testmod { sourceSet sourceSets.testmod }
+        }
+        runs {
+            testClient {
+                client()
+                name = "Test Client ${mc}"
+                source sourceSets.testmod
+                runDir "run-test"
+                programArgs '--width', '1280', '--height', '720'
+                property 'jinkra.test.room', System.getProperty('jinkra.test.room', '')
+            }
+        }
+    }
+
+    dependencies {
+        minecraft "com.mojang:minecraft:${mc}"
+        mappings "net.fabricmc:yarn:${project.yarn_mappings}:v2"
+        modImplementation "net.fabricmc:fabric-loader:${rootProject.loader_version}"
+        ['fabric-api-base', 'fabric-key-binding-api-v1', 'fabric-lifecycle-events-v1'].each {
+            modImplementation fabricApi.module(it, project.fabric_api)
+        }
+        modCompileOnly("com.terraformersmc:modmenu:${project.modmenu}") { transitive = false }
+        // 开发运行时加载 Mod Menu 和完整 Fabric API，用于验证配置入口。
+        modLocalRuntime("com.terraformersmc:modmenu:${project.modmenu}") { transitive = false }
+        modLocalRuntime "net.fabricmc.fabric-api:fabric-api:${project.fabric_api}"
+
+        implementation 'org.brotli:dec:0.1.2'
+        include 'org.brotli:dec:0.1.2'
+        implementation 'com.google.zxing:core:3.5.3'
+        include 'com.google.zxing:core:3.5.3'
+        implementation 'com.google.protobuf:protobuf-java:3.25.8'
+        include 'com.google.protobuf:protobuf-java:3.25.8'
+
+        testImplementation 'org.junit.jupiter:junit-jupiter:5.11.4'
+        testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
+    }
+
+    processResources {
+        def props = [version: project.version, minecraft_dep: project.minecraft_dep,
+                     java_dep: ">=${javaVersion}", fabric_api_min: project.fabric_api_min]
+        inputs.properties props
+        filesMatching('fabric.mod.json') { expand props }
+    }
+    tasks.withType(JavaCompile).configureEach { options.release = javaVersion; options.encoding = 'UTF-8' }
+    java {
+        sourceCompatibility = JavaVersion.toVersion(javaVersion)
+        targetCompatibility = JavaVersion.toVersion(javaVersion)
+        withSourcesJar()
+    }
+    test { useJUnitPlatform() }
+    jar { from(rootProject.file('BLIVEDM-LICENSE.txt')) }
 }
-processResources {
-    inputs.property 'version', project.version
-    filesMatching('fabric.mod.json') { expand version: project.version }
-}
-tasks.withType(JavaCompile).configureEach { options.release = 17; options.encoding = 'UTF-8' }
-java { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17; withSourcesJar() }
-test { useJUnitPlatform() }
-jar { from('BLIVEDM-LICENSE.txt') }

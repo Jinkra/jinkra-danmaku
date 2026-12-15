@@ -1,0 +1,201 @@
+package dev.jinkra.danmaku.test;
+
+import com.google.gson.*;
+import com.google.protobuf.CodedOutputStream;
+import dev.jinkra.danmaku.*;
+import net.fabricmc.api.ClientModInitializer;
+import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
+import net.minecraft.client.MinecraftClient;
+import net.minecraft.client.gui.hud.ChatHud;
+import net.minecraft.client.gui.screen.ChatScreen;
+import net.minecraft.client.gui.screen.TitleScreen;
+import net.minecraft.client.util.ScreenshotRecorder;
+import java.io.ByteArrayOutputStream;
+import java.lang.reflect.Field;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.*;
+import java.util.*;
+
+/**
+ * 开发环境自动化测试：进入世界、注入模拟直播事件（与网络事件同一入口）、校验聊天框内容、截图，
+ * 可选连接真实直播间（-Djinkra.test.room=房间号），最后退出游戏。结果写入 run-test/autotest-result.txt。
+ */
+public final class AutoTest implements ClientModInitializer {
+    private final List<String> report = new ArrayList<>();
+    private final List<Step> steps = new ArrayList<>();
+    private int index, wait = 100, failures;
+    private boolean retry;
+    private record Step(String name, int waitAfter, java.util.function.Consumer<MinecraftClient> action) {}
+    private void step(String name, int waitAfter, java.util.function.Consumer<MinecraftClient> action) { steps.add(new Step(name, waitAfter, action)); }
+
+    @Override public void onInitializeClient() {
+        String room = System.getProperty("jinkra.test.room", "").trim();
+        String version = MinecraftClient.getInstance().getGameVersion();
+        report.add("Minecraft " + version + " " + new Date());
+        step("等待标题界面", 0, c -> { if (!(c.currentScreen instanceof TitleScreen)) retry = true; });
+        step("Mod Menu 模组列表", 30, c -> c.setScreen(new com.terraformersmc.modmenu.gui.ModsScreen(c.currentScreen)));
+        step("截图", 1, c -> shot(c, "01_modmenu_list"));
+        step("从 Mod Menu 打开配置", 30, c -> c.setScreen(com.terraformersmc.modmenu.ModMenu.getConfigScreen("jinkra_danmaku", new TitleScreen())));
+        step("截图", 1, c -> { shot(c, "02_config_from_modmenu_title"); check("Mod Menu 返回本模组配置界面", c.currentScreen instanceof ConfigScreen); });
+        step("创建测试世界", 0, c -> { c.setScreen(null); Worlds.create(c, "jinkra-autotest-" + System.currentTimeMillis()); });
+        step("等待进入世界", 120, c -> { if (c.world == null || c.player == null || c.currentScreen != null) retry = true; });
+        step("注入模拟事件", 90, c -> { prepare(); c.inGameHud.getChatHud().clear(false); injectSynthetic(); });
+        step("打开聊天框", 15, c -> c.setScreen(new ChatScreen("")));
+        step("截图并校验", 1, c -> { shot(c, "03_chat_simulated"); verifyChat(c); });
+        step("配置界面", 15, c -> c.setScreen(new ConfigScreen(null, mod())));
+        step("截图", 1, c -> shot(c, "04_config"));
+        step("样式界面", 15, c -> c.setScreen(new StyleScreen(c.currentScreen, mod())));
+        step("截图", 1, c -> shot(c, "05_style"));
+        step("扫码登录界面", 60, c -> c.setScreen(new LoginScreen(null, mod())));
+        step("截图", 1, c -> { shot(c, "06_login"); check("扫码登录取得二维码", !mod().account.qrUrl().isEmpty()); });
+        step("小窗口布局 (GUI 426x240)", 15, c -> { c.setScreen(null); setScale(c, 3); c.setScreen(new ConfigScreen(null, mod())); });
+        step("截图", 1, c -> shot(c, "07_config_small"));
+        step("小窗口样式", 15, c -> c.setScreen(new StyleScreen(null, mod())));
+        step("截图", 1, c -> shot(c, "08_style_small"));
+        step("恢复缩放", 10, c -> { c.setScreen(null); setScale(c, 2); });
+        if (!room.isEmpty()) {
+            step("连接真实直播间", 600, c -> { c.inGameHud.getChatHud().clear(false); mod().connect(room); });
+            step("打开聊天框", 15, c -> c.setScreen(new ChatScreen("")));
+            step("截图", 1, c -> {
+                shot(c, "09_chat_live");
+                check("真实直播间已连接（" + mod().connection.status() + "，" + mod().connection.diagnostics() + "）", mod().connection.status().equals("已连接"));
+                check("真实直播间有消息显示到聊天框", chat(c).size() > 3);
+            });
+            step("断开", 10, c -> { c.setScreen(null); mod().disconnect(); });
+        }
+        step("写出结果并退出", 0, c -> { finish(); c.scheduleStop(); });
+
+        ClientTickEvents.END_CLIENT_TICK.register(client -> {
+            if (index >= steps.size()) return;
+            if (wait-- > 0) return;
+            Step step = steps.get(index);
+            retry = false;
+            try {
+                step.action.accept(client);
+                if (retry) { wait = 5; return; } // 条件未满足，稍后重试本步骤
+                index++; wait = step.waitAfter;
+            } catch (Throwable t) {
+                failures++; report.add("ERROR " + step.name + "：" + t);
+                index = steps.size() - 1; wait = 0;
+            }
+        });
+    }
+
+    private JinkraClient mod() { return JinkraClient.instance(); }
+    private void prepare() {
+        ModConfig config = mod().config;
+        for (ModConfig.MessageStyle style : config.styles) style.enabled = true; // 截图展示全部分类
+        config.giftMergeSeconds = 3; config.showMedal = true; config.filterDanmaku = false; config.giftMessages = true;
+        mod().save();
+    }
+    private void setScale(MinecraftClient c, int scale) { c.options.getGuiScale().setValue(scale); c.onResolutionChanged(); }
+
+    // ---------- 模拟事件 ----------
+    private void injectSynthetic() {
+        JinkraClient m = mod();
+        m.accept(danmaku(1001, "路过的观众", 0, "主播晚上好！今天玩什么？", new Object[]{21, "粉丝团", "主播", 6067450}, false), 42);
+        m.accept(danmaku(2002, "房管小助手", 1, "欢迎大家，文明发言哦", null, false), 42);
+        m.accept(danmaku(42, "主播本人", 0, "今天一起来生存！", null, false), 42);
+        m.accept(danmaku(1003, "表情包达人", 0, "打call", new Object[]{8, "小鹿", "主播", 1725515}, true), 42);
+        m.accept(danmaku(0, "张**", 0, "匿名下名字会被打码", null, false), 42);
+        m.accept(json("{\"cmd\":\"SUPER_CHAT_MESSAGE\",\"data\":{\"price\":30,\"message\":\"主播加油！\",\"user_info\":{\"uname\":\"SC用户\"}}}"), 42);
+        // 连击：同一份礼物 5 次点击（V2）+ 旧版事件重复下发同样 5 次 → 合并去重后应显示 x5
+        for (int i = 0; i < 5; i++) {
+            m.accept(giftV2("连击用户", "小花花", 1), 42);
+            m.accept(json("{\"cmd\":\"SEND_GIFT\",\"data\":{\"uname\":\"连击用户\",\"giftName\":\"小花花\",\"num\":1}}"), 42);
+        }
+        m.accept(giftV2("土豪", "小电视飞船", 1), 42);
+        m.accept(json("{\"cmd\":\"GUARD_BUY\",\"data\":{\"username\":\"舰长大佬\",\"guard_level\":3}}"), 42);
+        m.accept(interact("新来的观众", 1, "粉丝团", 5), 42);
+        m.accept(interact("关注者", 2, "", 0), 42);
+        m.accept(interact("分享者", 3, "", 0), 42);
+        m.accept(json("{\"cmd\":\"LIKE_INFO_V3_CLICK\",\"data\":{\"uname\":\"点赞的人\",\"like_text\":\"为主播点赞了\"}}"), 42);
+        m.accept(json("{\"cmd\":\"LIVE\",\"roomid\":1}"), 42);
+        m.accept(json("{\"cmd\":\"LIVE\",\"roomid\":1}"), 42); // 重复开播事件应只显示一次
+    }
+    private void verifyChat(MinecraftClient c) {
+        List<String> lines = chat(c);
+        String all = String.join("\n", lines);
+        report.add("聊天框内容（" + lines.size() + " 行，新→旧）：");
+        lines.forEach(line -> report.add("  | " + line));
+        check("普通弹幕带粉丝勋章", all.contains("【弹幕】[粉丝团|21] 路过的观众：主播晚上好！今天玩什么？"));
+        check("房管身份", all.contains("【房管】房管小助手：欢迎大家，文明发言哦"));
+        check("主播身份", all.contains("【主播】主播本人：今天一起来生存！"));
+        check("表情包弹幕标注", all.contains("表情包达人：[表情]打call"));
+        check("SuperChat", all.contains("【SuperChat ¥30】SC用户：主播加油！"));
+        check("礼物连击合并+跨事件去重为 x5（且只有一条）", count(lines, "连击用户 赠送 小花花 x5个！") == 1 && !all.contains("小花花 x1") && !all.contains("小花花 x10"));
+        check("普通礼物", all.contains("【礼物】土豪 赠送 小电视飞船 x1个！"));
+        check("大航海", all.contains("【大航海】舰长大佬 开通舰长！"));
+        check("进场（V2 protobuf）带勋章", all.contains("【进场】[粉丝团|5] 新来的观众 进入直播间"));
+        check("关注", all.contains("【关注】关注者 关注了主播"));
+        check("分享", all.contains("【分享】分享者 分享了直播间"));
+        check("点赞", all.contains("【点赞】点赞的人 为主播点赞了"));
+        check("开播提示去重（只一条）", count(lines, "直播间开播了！") == 1);
+        check("匿名打码提示", all.contains("匿名连接时B站会隐藏部分用户名"));
+    }
+    private static int count(List<String> lines, String text) { int n = 0; for (String l : lines) if (l.contains(text)) n++; return n; }
+    @SuppressWarnings("unchecked")
+    private static List<String> chat(MinecraftClient c) {
+        try {
+            ChatHud hud = c.inGameHud.getChatHud();
+            Field field = ChatHud.class.getDeclaredField("messages");
+            field.setAccessible(true);
+            List<Object> messages = (List<Object>) field.get(hud);
+            List<String> result = new ArrayList<>();
+            for (Object line : messages) result.add(((net.minecraft.text.Text) line.getClass().getMethod("content").invoke(line)).getString());
+            return result;
+        } catch (ReflectiveOperationException e) { throw new IllegalStateException("读取聊天框失败", e); }
+    }
+
+    private static JsonObject json(String text) { return JsonParser.parseString(text).getAsJsonObject(); }
+    private static JsonObject danmaku(long uid, String name, int admin, String text, Object[] medal, boolean sticker) {
+        JsonArray meta = new JsonArray();
+        for (int i = 0; i < 13; i++) meta.add(0);
+        meta.set(12, new JsonPrimitive(sticker ? 1 : 0));
+        if (sticker) { JsonObject emoticon = new JsonObject(); emoticon.addProperty("emoticon_unique", "test"); meta.add(emoticon); } else meta.add("{}");
+        JsonArray user = new JsonArray(); user.add(uid); user.add(name); user.add(admin);
+        JsonArray medalArray = new JsonArray();
+        if (medal != null) { medalArray.add((Integer) medal[0]); medalArray.add((String) medal[1]); medalArray.add((String) medal[2]); medalArray.add(1); medalArray.add((Integer) medal[3]); }
+        JsonArray info = new JsonArray(); info.add(meta); info.add(text); info.add(user); info.add(medalArray);
+        JsonObject root = new JsonObject(); root.addProperty("cmd", "DANMU_MSG"); root.add("info", info);
+        return root;
+    }
+    private static JsonObject giftV2(String user, String gift, long count) {
+        try {
+            ByteArrayOutputStream item = new ByteArrayOutputStream(); CodedOutputStream io = CodedOutputStream.newInstance(item);
+            io.writeInt64(1, 1); io.writeString(2, gift); io.writeInt64(3, count); io.flush();
+            ByteArrayOutputStream bytes = new ByteArrayOutputStream(); CodedOutputStream out = CodedOutputStream.newInstance(bytes);
+            out.writeString(2, user); out.writeByteArray(10, item.toByteArray()); out.flush();
+            return pb("SEND_GIFT_V2", bytes.toByteArray());
+        } catch (Exception e) { throw new IllegalStateException(e); }
+    }
+    private static JsonObject interact(String user, int type, String medal, int level) {
+        try {
+            ByteArrayOutputStream bytes = new ByteArrayOutputStream(); CodedOutputStream out = CodedOutputStream.newInstance(bytes);
+            out.writeString(2, user); out.writeInt32(5, type);
+            if (!medal.isEmpty()) {
+                ByteArrayOutputStream m = new ByteArrayOutputStream(); CodedOutputStream mo = CodedOutputStream.newInstance(m);
+                mo.writeInt64(1, 42); mo.writeInt32(2, level); mo.writeString(3, medal); mo.writeInt32(4, 0x5C7CFA); mo.flush();
+                out.writeByteArray(9, m.toByteArray());
+            }
+            out.flush();
+            return pb("INTERACT_WORD_V2", bytes.toByteArray());
+        } catch (Exception e) { throw new IllegalStateException(e); }
+    }
+    private static JsonObject pb(String cmd, byte[] bytes) {
+        JsonObject data = new JsonObject(); data.addProperty("pb", Base64.getEncoder().encodeToString(bytes));
+        JsonObject root = new JsonObject(); root.addProperty("cmd", cmd); root.add("data", data); return root;
+    }
+
+    // ---------- 结果 ----------
+    private void check(String name, boolean ok) { if (!ok) failures++; report.add((ok ? "PASS " : "FAIL ") + name); }
+    private void shot(MinecraftClient c, String name) {
+        ScreenshotRecorder.saveScreenshot(c.runDirectory, name + ".png", c.getFramebuffer(), message -> { });
+        report.add("截图 " + name + ".png");
+    }
+    private void finish() {
+        report.add(failures == 0 ? "RESULT PASS" : "RESULT FAIL (" + failures + ")");
+        try { Files.writeString(MinecraftClient.getInstance().runDirectory.toPath().resolve("autotest-result.txt"), String.join("\n", report) + "\n", StandardCharsets.UTF_8); }
+        catch (Exception e) { JinkraClient.LOG.error("写出测试结果失败", e); }
+    }
+}

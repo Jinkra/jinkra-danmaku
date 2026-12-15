@@ -1,0 +1,10 @@
+Jinkra弹幕姬 嵌套打包 / 参考的第三方组件
+
+- xfgryujk/blivedm (MIT) — 协议交互、WBI 签名、SEND_GIFT_V2 字段编号参考；许可证全文见 jar 根目录 BLIVEDM-LICENSE.txt
+  https://github.com/xfgryujk/blivedm
+- Brotli decoder org.brotli:dec 0.1.2 (MIT) — https://github.com/google/brotli
+- ZXing core com.google.zxing:core 3.5.3 (Apache License 2.0) — https://github.com/zxing/zxing
+  Apache License 2.0 全文：https://www.apache.org/licenses/LICENSE-2.0
+- Protocol Buffers com.google.protobuf:protobuf-java 3.25.8 (BSD-3-Clause) — https://github.com/protocolbuffers/protobuf
+
+Minecraft、Fabric Loader、Fabric API、Yarn 按各自许可证提供；本模组不分发 Minecraft 游戏文件。

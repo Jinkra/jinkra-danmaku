@@ -1,61 +1,73 @@
 # Jinkra弹幕姬
 
-Minecraft **Fabric 1.20.1** 纯客户端 Mod。使用B站原生 WebSocket 协议，将直播间消息显示在原版 ChatHud；无需修改 Minecraft 服务端。
+Minecraft **Fabric 1.20.1 / 1.21–1.21.1** 纯客户端 Mod。使用B站原生 WebSocket 协议，将直播间消息显示在原版 ChatHud；无需修改 Minecraft 服务端。
 
-当前版本：**1.1.5**。
+当前版本：**1.2.0**。
 
 ## 功能
 
-- 普通弹幕、房管和主播发言、礼物、大航海、SuperChat。
-- 支持匿名连接及游戏内二维码登录。登录凭据仅存内存，退出登录或关闭游戏清除。
-- 房间号配置、手动连接/断开、最多5次退避重连。
-- 消息过滤、礼物提示、分类开关、头衔/用户名/正文颜色和文字样式设置。
-- 礼物新版 `SEND_GIFT_V2` 的 Base64 / Protobuf 解码，读取发送者名称和批次中各礼物的名称、数量。
+- 普通弹幕、房管和主播发言、礼物、大航海、SuperChat；进场、关注/分享、点赞、开播/下播（共10类，均可单独开关和设置样式）。
+- 粉丝勋章显示（`[勋章名|等级]`，使用勋章颜色，可关闭）；表情包弹幕标注为 `[表情]`。
+- 礼物连击合并：同一用户同一礼物在窗口内（默认3秒，可设0/2/3/5/10秒）合并为一条；`SEND_GIFT`、`SEND_GIFT_V2`、`COMBO_SEND` 重复下发同一份礼物时按来源分别累计、取最大值，不重复计数。
+- 开播/下播事件只在状态变化时提示；匿名连接遇到打码用户名时提示一次可扫码登录。
+- 支持匿名连接及游戏内二维码登录。默认凭据仅存内存；可选“记住登录”（仅 Windows，使用系统 DPAPI 加密，密文绑定当前 Windows 用户），启动时自动向B站核验，失效自动清除，退出登录即删除。
+- 房间号配置、手动连接/断开、最多5次退避重连（每次连接成功后重新计数）。
+- 消息过滤、礼物提示、分类开关、头衔/用户名/正文颜色和文字样式设置；界面适配小窗口（GUI 高度 240）。
+- 安装 Mod Menu 时可从模组列表打开配置。
+- 礼物 `SEND_GIFT_V2`、互动 `INTERACT_WORD_V2` 的 Protobuf 解码（字段编号经真实直播数据核对）。
 - 事件名、字段结构及解析/入队/显示计数诊断。
 
 ## 安装
 
-1. 安装 Minecraft 1.20.1、Fabric Loader 0.16.14 或更高版本，以及对应 1.20.1 的 Fabric API。
-2. 将构建产物 `build/libs/jinkra-danmaku-1.1.5.jar` 放入客户端 `mods` 目录，移除旧版本；不要安装 `-sources.jar`。
+1. 安装对应版本的 Minecraft、Fabric Loader 0.16.14 或更高版本，以及 Fabric API（1.20.1 需 ≥0.92.5；1.21.x 需 ≥0.102.0）。
+2. 将对应版本的 `jinkra-danmaku-1.2.0+mc<版本>.jar`（位于 `versions/<版本>/build/libs/`）放入客户端 `mods` 目录，移除旧版本；不要安装 `-sources.jar`。
 3. 进入世界按 **J**，输入数字房间号，点击连接。快捷键可在原版按键设置中修改。
 4. 如需登录，打开“B站扫码登录”，用B站手机客户端扫码确认，返回后重新连接直播间。
 
-过滤滚动弹幕会隐藏普通弹幕、房管和主播发言，不影响付费事件。礼物输出受“礼物提示”和“礼物”分类开关共同控制。退出世界自动断开。
+过滤滚动弹幕会隐藏普通弹幕、房管和主播发言，不影响付费事件。礼物输出受“礼物提示”和“礼物”分类开关共同控制。进场和点赞在热门直播间极其频繁，默认关闭。退出世界自动断开；未进入世界时不能连接。
 
-配置路径：游戏目录下 `config/jinkra-danmaku.json`。启动时不会自动登录或连接。
+配置路径：游戏目录下 `config/jinkra-danmaku.json`；开启“记住登录”后另有 `config/jinkra-danmaku-login.bin`（加密）。启动时不会自动连接。
 
 ## 默认颜色
 
 | 类型 | 头衔颜色 | 格式 |
 |---|---|---|
-| 普通弹幕 | 白色 | 【弹幕】用户名：内容 |
+| 普通弹幕 | 白色 | 【弹幕】[勋章|等级] 用户名：内容 |
 | 房管 | 绿色 | 【房管】用户名：内容 |
 | 主播 | 金色 | 【主播】用户名：内容 |
 | SuperChat | 整条深红色 | 【SuperChat ¥金额】用户名：内容 |
 | 礼物 | 紫色 | 【礼物】用户名 赠送 礼物名 x数量个！ |
 | 大航海 | 橙色 | 【大航海】用户名 开通舰长/提督/总督！ |
+| 进场（默认关） | 灰色 | 【进场】[勋章|等级] 用户名 进入直播间 |
+| 关注/分享 | 青色 | 【关注】用户名 关注了主播 / 【分享】用户名 分享了直播间 |
+| 点赞（默认关） | 粉色 | 【点赞】用户名 为主播点赞了 |
+| 开播/下播 | 黄色 | 【直播】直播间开播了！ / 主播已下播 |
 
 除 SuperChat 外，用户名默认白色、正文默认浅灰色。主播身份优先于房管身份。SuperChat 额外提示可关闭。
 
 ## 开发与构建
 
-使用 **JDK 21** 运行 Gradle 8.14.3；产物编译为 Java 17 字节码，可供 Java 17 游戏客户端使用。
+使用 **JDK 21** 运行 Gradle 8.14.3。公共代码在根目录 `src/`，每个 Minecraft 版本是 `versions/<版本>/` 下的子项目，只放版本差异代码（如 `compat/BaseScreen`）。1.20.1 产物为 Java 17 字节码，1.21.1 为 Java 21。
 
 ```powershell
-.\gradlew.bat build
-.\gradlew.bat test
-.\gradlew.bat runClient
+.\gradlew.bat build                          # 构建并测试全部版本
+.\gradlew.bat :1.20.1:runClient              # 运行指定版本的开发客户端
+.\gradlew.bat :1.21.1:runTestClient "-Djinkra.test.room=房间号"
 ```
 
-Linux/macOS 使用 `./gradlew`。首次构建需访问 Fabric Maven、Maven Central 和 Mojang 下载服务。Gradle 使用 `file.encoding=COMPAT` 兼容 Windows 中文项目路径；Java 源码编码为 UTF-8。
+`runTestClient` 会加载开发专用的自动化测试模组（`src/testmod`，不进入发布 jar）：自动建世界、注入模拟直播事件并校验聊天框、对各界面截图、可选连接真实直播间，结果写入 `versions/<版本>/run-test/autotest-result.txt`，截图在同目录 `screenshots/`。
 
-依赖：Fabric Loom 1.10.5、Yarn 1.20.1+build.10、Fabric Loader 0.16.14、Fabric API 0.92.5+1.20.1 的 base/key-binding/lifecycle 模块；Brotli decoder 0.1.2、ZXing core 3.5.3、Protobuf Java 3.25.8 嵌套打包。Gson 随游戏提供，WebSocket 使用 JDK API，JUnit 5.11.4 仅用于测试。
+Linux/macOS 使用 `./gradlew`。首次构建需访问 Fabric Maven、TerraformersMC Maven、Maven Central 和 Mojang 下载服务。Gradle 使用 `file.encoding=COMPAT` 兼容 Windows 中文项目路径；Java 源码编码为 UTF-8。GitHub Actions（`.github/workflows/build.yml`）在每次推送时构建并测试全部版本。
+
+依赖：Fabric Loom 1.10.5、Fabric Loader 0.16.14；1.20.1 使用 Yarn 1.20.1+build.10、Fabric API 0.92.5、Mod Menu 7.2.2（仅编译期）；1.21.1 使用 Yarn 1.21.1+build.3、Fabric API 0.116.18、Mod Menu 11.0.3（仅编译期）。Brotli decoder 0.1.2、ZXing core 3.5.3、Protobuf Java 3.25.8 嵌套打包。Gson、JNA 随游戏提供，WebSocket 使用 JDK API，JUnit 5.11.4 仅用于测试。
 
 ## 代码结构
 
 ```text
 src/main/java/dev/jinkra/danmaku/
-  JinkraClient.java          客户端入口、消息队列和ChatHud输出
+  JinkraClient.java          客户端入口、消息队列、礼物合并和ChatHud输出
+  GiftAggregator.java       礼物连击合并与跨事件去重
+  ModMenuIntegration.java   Mod Menu 配置入口
   ConfigScreen.java         房间与连接设置
   LoginScreen.java          本地生成的扫码登录界面
   StyleScreen.java          分类和样式配置
@@ -67,9 +79,13 @@ src/main/java/dev/jinkra/danmaku/
     BilibiliAccount.java    官方扫码登录和内存凭据
     PacketCodec.java        包头、批量包、zlib/Brotli解压
     GiftV2Decoder.java      新版礼物Protobuf解码
+    InteractV2Decoder.java  进场/关注/分享Protobuf解码
+    CredentialStore.java    可选的登录凭据加密保存（Windows DPAPI）
     WbiSigner.java          WBI签名
 src/main/resources/fabric.mod.json
-src/test/java/dev/jinkra/danmaku/
+src/test/java/dev/jinkra/danmaku/   单元测试（每个版本子项目都会运行）
+src/testmod/                         开发专用的游戏内自动化测试模组
+versions/<版本>/                     各 Minecraft 版本子项目及版本差异代码
 tools/LiveProbe.java         手动网络诊断工具
 ```
 
@@ -81,11 +97,11 @@ tools/LiveProbe.java         手动网络诊断工具
 - op=7 认证、op=8 认证响应、op=2 每25秒心跳、op=3 心跳响应、op=5 事件。
 - 支持 WebSocket 分片、同帧多包和 zlib/Brotli 压缩；限制数据大小与解压量。
 - 后台处理网络，游戏线程显示聊天。消息队列512条，每 tick 默认输出10条，可设置1至30条；溢出时报告跳过数量。
-- 当前支持标准事件及部分别名/字段兜底，尚未实现跨事件去重。连击汇总、通知和事件别名可能导致重复显示。
+- 当前支持标准事件及部分别名/字段兜底。礼物按“用户+礼物”在合并窗口内跨事件去重；匿名时不同用户的打码名可能相同，可能被合并。通知类（NOTICE_MSG）礼物广播不参与合并。
 - 构建和本地回归测试通过不等于所有直播场景均已实测。1.1.4 针对日志中确认的 `SEND_GIFT_V2` 增加解码，实际直播输出仍需验证。
 - 匿名状态可能出现昵称脱敏、UID隐藏、限流或拒绝连接。客户端无法恢复B站未下发的数据；扫码登录也不保证所有事件均可获取。
 - 事件诊断不记录消息内容或凭据；Minecraft 自身可能将已经显示的聊天内容写入日志。日志、本地配置和构建缓存不提交到仓库。
 
 ## 第三方来源与许可证
 
-协议实现参考 `xfgryujk/blivedm`，保留 MIT 声明于 [BLIVEDM-LICENSE.txt](BLIVEDM-LICENSE.txt)。嵌套打包的依赖：Brotli decoder（MIT）、ZXing core（Apache-2.0）、Protobuf Java（BSD-3-Clause）。项目自有代码尚未指定开源许可证；第三方许可证仅覆盖各自对应部分。
+协议实现参考 `xfgryujk/blivedm`，保留 MIT 声明于 [BLIVEDM-LICENSE.txt](BLIVEDM-LICENSE.txt)。嵌套打包的依赖：Brotli decoder（MIT）、ZXing core（Apache-2.0）、Protobuf Java（BSD-3-Clause），清单随 jar 附在 `META-INF/jinkra-danmaku-THIRD-PARTY.txt`。项目自有代码尚未指定开源许可证；第三方许可证仅覆盖各自对应部分。
