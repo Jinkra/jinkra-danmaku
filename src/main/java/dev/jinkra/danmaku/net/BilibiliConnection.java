@@ -15,7 +15,7 @@ import java.util.concurrent.atomic.AtomicLong;
 import org.slf4j.LoggerFactory;
 
 /** 匿名、只读连接：仅发送认证(op7)和心跳(op2)，从不发送直播弹幕。 */
-public final class BilibiliConnection implements AutoCloseable {
+public final class BilibiliConnection implements dev.jinkra.danmaku.platform.LiveConnection {
     private static final String API = "https://api.live.bilibili.com";
     private final ScheduledExecutorService executor = Executors.newScheduledThreadPool(2, r -> {
         Thread thread = new Thread(r, "Jinkra-Danmaku"); thread.setDaemon(true); return thread;
@@ -39,13 +39,13 @@ public final class BilibiliConnection implements AutoCloseable {
     public void configure(Supplier<BilibiliAccount.Credentials> credentials, BooleanSupplier reconnect) {
         this.credentials = credentials; this.reconnect = reconnect;
     }
-    public String diagnostics() { return "事件 " + events.get() + " / 礼物 " + gifts.get() + " / 心跳 " + heartbeats.get() + " / 异常 " + malformed.get(); }
+    @Override public String diagnostics() { return "事件 " + events.get() + " / 礼物 " + gifts.get() + " / 心跳 " + heartbeats.get() + " / 异常 " + malformed.get(); }
 
     public BilibiliConnection(BiConsumer<JsonObject, Long> messages, BiConsumer<String, Integer> notice) {
         this.messages = messages; this.notice = notice;
     }
-    public String status() { return status; }
-    public synchronized void connect(String roomId) {
+    @Override public String status() { return status; }
+    @Override public synchronized void connect(String roomId) {
         retries = 0;
         start(roomId);
     }
@@ -60,7 +60,7 @@ public final class BilibiliConnection implements AutoCloseable {
         watchdog = executor.schedule(() -> fail(session, "连接或认证超时"), 35, TimeUnit.SECONDS);
         executor.execute(() -> initialize(session, roomId));
     }
-    public synchronized void disconnect() {
+    @Override public synchronized void disconnect() {
         boolean wasActive = active;
         ++generation; stop(); status = "断开";
         if (wasActive) notice.accept("【直播间连接已断开】", 0xAAAAAA);
@@ -184,9 +184,11 @@ public final class BilibiliConnection implements AutoCloseable {
         try { json = JsonParser.parseString(new String(bytes, StandardCharsets.UTF_8)).getAsJsonObject(); }
         catch (RuntimeException e) { if (operation == 8) fail(session, "认证响应格式错误"); return; }
         if (operation == 8) {
-            if (!json.has("code") || json.get("code").getAsInt() != 0) { fail(session, "匿名认证被拒绝，请稍后重连"); return; }
+            JsonElement code = json.get("code");
+            if (code == null || !code.isJsonPrimitive() || !code.getAsJsonPrimitive().isNumber() || code.getAsInt() != 0) { fail(session, "认证被拒绝，请稍后重连"); return; }
             if (authenticated) return;
-            authenticated = true; status = "已连接"; lastHeartbeat = System.nanoTime();
+            // 认证成功后重置重连计数：否则长时间运行中累计5次断线后将永久不再自动重连。
+            authenticated = true; retries = 0; status = "已连接"; lastHeartbeat = System.nanoTime();
             if (watchdog != null) watchdog.cancel(false);
             notice.accept("【Jinkra弹幕姬】已连接直播间", 0x55FF55);
             heartbeat = executor.scheduleAtFixedRate(() -> {
@@ -198,7 +200,8 @@ public final class BilibiliConnection implements AutoCloseable {
             }, 0, 25, TimeUnit.SECONDS);
         } else if (authenticated) {
             events.incrementAndGet();
-            String command = json.has("cmd") ? json.get("cmd").getAsString() : "";
+            JsonElement cmd = json.get("cmd");
+            String command = cmd != null && cmd.isJsonPrimitive() ? cmd.getAsString() : "";
             if (command.contains("GIFT") || command.equals("COMBO_SEND")) gifts.incrementAndGet();
             try { messages.accept(json, anchor); }
             catch (RuntimeException e) { malformed.incrementAndGet(); }

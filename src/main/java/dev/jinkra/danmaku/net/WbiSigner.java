@@ -6,7 +6,7 @@ import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.HexFormat;
 
-/** WBI signing adapted from xfgryujk/blivedm (MIT); see THIRD_PARTY_NOTICES.md. */
+/** WBI signing adapted from xfgryujk/blivedm (MIT); see BLIVEDM-LICENSE.txt. */
 public final class WbiSigner {
     private static final int[] ORDER = {46,47,18,2,53,8,23,32,15,50,10,31,58,3,45,35,27,43,5,49,33,9,42,19,29,28,14,39,12,38,41,13};
     private WbiSigner() {}

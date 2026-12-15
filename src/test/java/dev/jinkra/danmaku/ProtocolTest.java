@@ -107,7 +107,7 @@ class ProtocolTest {
     }
     @Test void configDefaultsAndBounds() {
         ModConfig config = new com.google.gson.Gson().fromJson("{\"roomId\":\"6\",\"giftMessages\":false}", ModConfig.class);
-        config.normalize(); assertEquals(6, config.styles.length); assertFalse(config.giftMessages);
+        config.normalize(); assertEquals(MessageParser.CATEGORY_COUNT, config.styles.length); assertFalse(config.giftMessages);
         assertEquals(0x55FF55, config.styles[1].color);
         assertEquals(0xE0E0E0, config.styles[0].bodyColor);
         config.messagesPerTick = 900; config.styles = null; config.normalize();

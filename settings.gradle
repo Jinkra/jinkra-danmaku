@@ -2,3 +2,8 @@ pluginManagement {
     repositories { maven { url = 'https://maven.fabricmc.net/' }; gradlePluginPortal() }
 }
 rootProject.name = 'jinkra-danmaku'
+// 公共代码在根目录 src/，每个 Minecraft 版本一个子项目，只放版本差异代码。
+['1.20.1', '1.21.1'].each { mc ->
+    include ":$mc"
+    project(":$mc").projectDir = file("versions/$mc")
+}

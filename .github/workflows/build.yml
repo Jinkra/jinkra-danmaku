@@ -1,0 +1,31 @@
+name: build
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+      - uses: gradle/actions/setup-gradle@v4
+      - name: 构建并运行全部版本的测试
+        # Maven 仓库偶发 429 限流，失败后等待一分钟重试一次。
+        run: ./gradlew build --console=plain || (sleep 60 && ./gradlew build --console=plain)
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: test-reports
+          path: versions/*/build/reports/tests/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: jinkra-danmaku-jars
+          path: |
+            versions/*/build/libs/*.jar
+            !versions/*/build/libs/*-sources.jar

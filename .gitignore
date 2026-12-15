@@ -8,3 +8,7 @@ logs/
 config/
 .env
 .env.*
+run-test/
+versions/*/run/
+versions/*/run-test/
+versions/*/build/
