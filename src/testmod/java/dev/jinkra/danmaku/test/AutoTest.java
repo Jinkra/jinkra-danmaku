@@ -25,6 +25,7 @@ public final class AutoTest implements ClientModInitializer {
     private final List<Step> steps = new ArrayList<>();
     private int index, wait = 100, failures;
     private boolean retry;
+    private FakeBridge bridge;
     private record Step(String name, int waitAfter, java.util.function.Consumer<MinecraftClient> action) {}
     private void step(String name, int waitAfter, java.util.function.Consumer<MinecraftClient> action) { steps.add(new Step(name, waitAfter, action)); }
 
@@ -53,16 +54,35 @@ public final class AutoTest implements ClientModInitializer {
         step("小窗口样式", 15, c -> c.setScreen(new StyleScreen(null, mod())));
         step("截图", 1, c -> shot(c, "08_style_small"));
         step("恢复缩放", 10, c -> { c.setScreen(null); setScale(c, 2); });
+        // ---------- 抖音本地桥接：模拟 BarrageGrab 推送 ----------
+        step("启动模拟抓取工具并连接桥接", 40, c -> {
+            try { bridge = new FakeBridge(0); } catch (Exception e) { throw new IllegalStateException(e); }
+            c.inGameHud.getChatHud().clear(false);
+            mod().connect("bridge", "ws://127.0.0.1:" + bridge.port());
+        });
+        step("等待桥接连接", 0, c -> { if (bridge.clients() == 0 || !mod().connection("bridge").connected()) retry = true; });
+        step("推送抖音消息", 90, c -> pushDouyin());
+        step("打开聊天框", 15, c -> c.setScreen(new ChatScreen("")));
+        step("截图并校验", 1, c -> { shot(c, "09_chat_douyin_bridge"); verifyBridge(c); });
+        step("配置界面（桥接平台）", 15, c -> { mod().config.selectedPlatform = "bridge"; c.setScreen(new ConfigScreen(null, mod())); });
+        step("截图", 1, c -> { shot(c, "10_config_bridge"); mod().config.selectedPlatform = "bilibili"; });
         if (!room.isEmpty()) {
-            step("连接真实直播间", 600, c -> { c.inGameHud.getChatHud().clear(false); mod().connect(room); });
+            step("同时连接真实B站直播间", 600, c -> { c.setScreen(null); c.inGameHud.getChatHud().clear(false); mod().connect(room); });
+            step("抖音同时推送", 20, c -> bridge.send(grab(3, "抖音观众", 0, "", "{\"Content\":\"B站和抖音一起看！\"}")));
             step("打开聊天框", 15, c -> c.setScreen(new ChatScreen("")));
             step("截图", 1, c -> {
-                shot(c, "09_chat_live");
+                shot(c, "11_chat_multi_platform");
                 check("真实直播间已连接（" + mod().connection.status() + "，" + mod().connection.diagnostics() + "）", mod().connection.status().equals("已连接"));
-                check("真实直播间有消息显示到聊天框", chat(c).size() > 3);
+                List<String> lines = chat(c);
+                check("真实直播间有消息显示到聊天框", lines.size() > 3);
+                check("多平台同时连接时显示来源标识", String.join("\n", lines).contains("[B站]【") && String.join("\n", lines).contains("[抖音]【弹幕】抖音观众：B站和抖音一起看！"));
             });
-            step("断开", 10, c -> { c.setScreen(null); mod().disconnect(); });
         }
+        step("断开全部", 20, c -> { c.setScreen(null); mod().disconnect(); });
+        step("桥接断开后状态", 1, c -> {
+            check("断开后桥接状态为断开", mod().connection("bridge").status().equals("断开"));
+            bridge.close();
+        });
         step("写出结果并退出", 0, c -> { finish(); c.scheduleStop(); });
 
         ClientTickEvents.END_CLIENT_TICK.register(client -> {
@@ -132,6 +152,57 @@ public final class AutoTest implements ClientModInitializer {
         check("点赞", all.contains("【点赞】点赞的人 为主播点赞了"));
         check("开播提示去重（只一条）", count(lines, "直播间开播了！") == 1);
         check("匿名打码提示", all.contains("匿名连接时B站会隐藏部分用户名"));
+    }
+    /** 按 BarrageGrab 的推送格式构造一条消息。extra 为追加到 Data 中的 JSON 字段（不含花括号以外内容）。 */
+    private static String grab(int type, String nick, int clubLevel, String clubName, String extraData) {
+        JsonObject user = new JsonObject();
+        user.addProperty("Id", 1234567); user.addProperty("NickName", nick); user.addProperty("Level", 10);
+        JsonObject club = new JsonObject(); club.addProperty("ClubName", clubName); club.addProperty("Level", clubLevel);
+        user.add("FansClub", club);
+        JsonObject data = JsonParser.parseString(extraData).getAsJsonObject();
+        data.addProperty("MsgId", 7000000000000000000L + type); data.add("User", user); data.addProperty("RoomId", 7300000000000000000L);
+        JsonObject root = new JsonObject(); root.addProperty("Type", type); root.add("Data", data);
+        return root.toString();
+    }
+    private void pushDouyin() {
+        bridge.send(grab(1, "抖音新观众", 3, "小熊团", "{\"Content\":\"抖音新观众 来了\",\"MemberCount\":1234}"));
+        bridge.send(grab(2, "抖音粉丝", 0, "", "{\"Content\":\"抖音粉丝 关注了主播\"}"));
+        bridge.send(grab(3, "抖音观众", 12, "小熊团", "{\"Content\":\"主播好！从抖音来的\"}"));
+        bridge.send(grab(3, "§c伪造颜色", 0, "", "{\"Content\":\"§a不应变色\"}"));
+        bridge.send(grab(4, "点赞狂魔", 0, "", "{\"Content\":\"为主播点赞了\",\"Count\":15,\"Total\":418060}"));
+        // 抖音连击：同一连击多次推送，RepeatCount 为累计值 → 合并后应显示 x5（而不是 1+2+3+4+5=15）
+        for (int i = 1; i <= 5; i++)
+            bridge.send(grab(5, "抖音大佬", 0, "", "{\"GiftId\":463,\"GiftName\":\"小心心\",\"GiftCount\":1,\"RepeatCount\":" + i + ",\"DiamondCount\":1}"));
+        bridge.send(grab(5, "抖音土豪", 0, "", "{\"GiftId\":1,\"GiftName\":\"嘉年华\",\"GiftCount\":1,\"RepeatCount\":0,\"DiamondCount\":30000}"));
+        bridge.send(grab(6, "抖音分享者", 0, "", "{\"Content\":\"分享了直播间\"}"));
+        bridge.send(grab(7, "", 0, "", "{\"OnlineUserCount\":100}")); // 统计类：应忽略
+        bridge.send("不是JSON的数据"); // 异常数据：应忽略且不影响后续
+        // Data 被再次编码为字符串的变体
+        JsonObject wrapped = new JsonObject(); wrapped.addProperty("Type", 3);
+        wrapped.addProperty("Data", JsonParser.parseString(grab(3, "字符串Data", 0, "", "{\"Content\":\"兼容嵌套字符串\"}")).getAsJsonObject().get("Data").toString());
+        bridge.send(wrapped.toString());
+        // 通用格式（其他抓取工具/快手等）
+        bridge.send("{\"platform\":\"kuaishou\",\"type\":\"danmaku\",\"user\":\"快手用户\",\"content\":\"通用格式也能接\"}");
+        bridge.send(grab(8, "", 0, "", "{\"Content\":\"直播已结束\"}"));
+    }
+    private void verifyBridge(MinecraftClient c) {
+        List<String> lines = chat(c);
+        String all = String.join("\n", lines);
+        report.add("桥接聊天框内容（" + lines.size() + " 行，新→旧）：");
+        lines.forEach(line -> report.add("  | " + line));
+        check("桥接已连接（" + mod().connection("bridge").status() + "，" + mod().connection("bridge").diagnostics() + "）", mod().connection("bridge").connected());
+        check("抖音弹幕带粉丝团勋章", all.contains("[抖音]【弹幕】[小熊团|12] 抖音观众：主播好！从抖音来的"));
+        check("抖音进场", all.contains("[抖音]【进场】[小熊团|3] 抖音新观众 进入直播间"));
+        check("抖音关注", all.contains("[抖音]【关注】抖音粉丝 关注了主播"));
+        check("抖音点赞数", all.contains("[抖音]【点赞】点赞狂魔 为主播点赞了 x15"));
+        check("抖音连击按累计值合并为 x5（只一条）", count(lines, "抖音大佬 赠送 小心心 x5个！") == 1 && !all.contains("小心心 x15"));
+        check("抖音普通礼物", all.contains("[抖音]【礼物】抖音土豪 赠送 嘉年华 x1个！"));
+        check("抖音分享", all.contains("[抖音]【分享】抖音分享者 分享了直播间"));
+        check("下播提示", all.contains("[抖音]【直播】直播已结束"));
+        check("过滤 § 格式码", all.contains("伪造颜色：不应变色") && !all.contains("§"));
+        check("Data 为字符串的变体", all.contains("字符串Data：兼容嵌套字符串"));
+        check("通用格式按平台加标识", all.contains("[快手]【弹幕】快手用户：通用格式也能接"));
+        check("统计类与异常数据被忽略", !all.contains("OnlineUserCount") && !all.contains("不是JSON"));
     }
     private static int count(List<String> lines, String text) { int n = 0; for (String l : lines) if (l.contains(text)) n++; return n; }
     @SuppressWarnings("unchecked")

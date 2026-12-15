@@ -4,6 +4,10 @@ import com.google.gson.JsonObject;
 import dev.jinkra.danmaku.net.BilibiliAccount;
 import dev.jinkra.danmaku.net.BilibiliConnection;
 import dev.jinkra.danmaku.net.CredentialStore;
+import dev.jinkra.danmaku.platform.BilibiliPlatform;
+import dev.jinkra.danmaku.platform.BridgePlatform;
+import dev.jinkra.danmaku.platform.LiveConnection;
+import dev.jinkra.danmaku.platform.LivePlatform;
 import net.fabricmc.api.ClientModInitializer;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientLifecycleEvents;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
@@ -19,12 +23,19 @@ import org.lwjgl.glfw.GLFW;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 
-public final class JinkraClient implements ClientModInitializer {
+public final class JinkraClient implements ClientModInitializer, LivePlatform.Host {
+    /** 其他模组注册直播平台的 entrypoint 名称（实现 {@link LivePlatform}）。 */
+    public static final String PLATFORM_ENTRYPOINT = "jinkra_danmaku:platform";
     public static final Logger LOG = LoggerFactory.getLogger("JinkraDanmaku");
     private static volatile JinkraClient instance;
     private final Path configPath = FabricLoader.getInstance().getConfigDir().resolve("jinkra-danmaku.json");
@@ -33,8 +44,11 @@ public final class JinkraClient implements ClientModInitializer {
     private final AtomicInteger dropped = new AtomicInteger();
     private final AtomicBoolean maskedHintShown = new AtomicBoolean();
     private final GiftDiagnostics giftDiagnostics = new GiftDiagnostics();
-    private final GiftAggregator gifts = new GiftAggregator(256);
-    private volatile String lastLiveState = "";
+    /** 按来源标识分别合并礼物，避免不同平台的同名用户被合并。 */
+    private final Map<String, GiftAggregator> gifts = new ConcurrentHashMap<>();
+    private final Map<String, String> lastLiveState = new ConcurrentHashMap<>();
+    private final List<LivePlatform> platforms = new ArrayList<>();
+    private final Map<String, LiveConnection> connections = new LinkedHashMap<>();
     private int ticks;
     private boolean inWorld;
     public ModConfig config;
@@ -51,17 +65,18 @@ public final class JinkraClient implements ClientModInitializer {
         credentialStore = new CredentialStore(FabricLoader.getInstance().getConfigDir().resolve("jinkra-danmaku-login.bin"), CredentialStore.platformDefault());
         account.setListener(this::loginChanged);
         if (config.rememberLogin) credentialStore.load().ifPresent(saved -> account.restore(saved.credentials(), saved.name()));
-        connection = new BilibiliConnection(this::accept, this::notice);
-        connection.configure(account::credentials, () -> config.autoReconnect);
+        registerPlatforms();
         KeyBinding key = KeyBindingHelper.registerKeyBinding(new KeyBinding("key.jinkra_danmaku.config", InputUtil.Type.KEYSYM, GLFW.GLFW_KEY_J, "category.jinkra_danmaku"));
         ClientTickEvents.END_CLIENT_TICK.register(client -> {
             while (key.wasPressed()) client.setScreen(new ConfigScreen(client.currentScreen, this));
             boolean world = client.world != null;
-            if (inWorld && !world) { connection.disconnect(); giftDiagnostics.flush(); pending.clear(); notices.clear(); gifts.clear(); }
+            if (inWorld && !world) { connections.values().forEach(LiveConnection::disconnect); giftDiagnostics.flush(); pending.clear(); notices.clear(); gifts.clear(); }
             inWorld = world;
             if (!world) { pending.clear(); notices.clear(); gifts.clear(); dropped.set(0); return; }
             long now = System.currentTimeMillis();
-            for (MessageParser.Line line : gifts.drain(now, config.giftMergeSeconds * 1000L, 15_000)) enqueue(line);
+            gifts.forEach((tag, aggregator) -> {
+                for (MessageParser.Line line : aggregator.drain(now, config.giftMergeSeconds * 1000L, 15_000)) enqueue(line.withTag(tag));
+            });
             for (int i = 0; i < 4; i++) { MessageParser.Line line = notices.poll(); if (line == null) break; display(client, line); }
             for (int i = 0; i < config.messagesPerTick; i++) { MessageParser.Line line = pending.poll(); if (line == null) break; display(client, line); }
             if (++ticks % 100 == 0) {
@@ -73,7 +88,43 @@ public final class JinkraClient implements ClientModInitializer {
                 LOG.info("接收状态 {} 礼物开关={} 礼物样式={}", connection.diagnostics(), config.giftMessages, config.styles[MessageParser.GIFT].enabled);
             }
         });
-        ClientLifecycleEvents.CLIENT_STOPPING.register(client -> { connection.close(); giftDiagnostics.flush(); account.close(); });
+        ClientLifecycleEvents.CLIENT_STOPPING.register(client -> { connections.values().forEach(LiveConnection::close); giftDiagnostics.flush(); account.close(); });
+    }
+
+    private void registerPlatforms() {
+        BilibiliPlatform bilibili = new BilibiliPlatform(this);
+        platforms.add(bilibili);
+        platforms.add(new BridgePlatform());
+        try {
+            for (LivePlatform extra : FabricLoader.getInstance().getEntrypoints(PLATFORM_ENTRYPOINT, LivePlatform.class)) {
+                if (extra.id() == null || !extra.id().matches("[a-z0-9_.-]{1,32}") || platform(extra.id()) != null) { LOG.warn("忽略标识无效或重复的直播平台：{}", extra.id()); continue; }
+                platforms.add(extra);
+            }
+        } catch (RuntimeException e) { LOG.warn("加载扩展直播平台失败", e); }
+        for (LivePlatform platform : platforms) {
+            try { connections.put(platform.id(), platform.create(this)); }
+            catch (RuntimeException e) { LOG.warn("直播平台 {} 初始化失败", platform.id(), e); }
+        }
+        platforms.removeIf(platform -> !connections.containsKey(platform.id()));
+        connection = (BilibiliConnection) connections.get(BilibiliPlatform.ID);
+    }
+    public List<LivePlatform> platforms() { return Collections.unmodifiableList(platforms); }
+    public LivePlatform platform(String id) {
+        for (LivePlatform platform : platforms) if (platform.id().equals(id)) return platform;
+        return null;
+    }
+    public LiveConnection connection(String id) { return connections.get(id); }
+    /** 正在连接或已连接的平台数量（用于决定是否显示来源标识）。 */
+    public int activeConnections() {
+        int count = 0;
+        for (LiveConnection value : connections.values()) if (!value.status().startsWith("断开")) count++;
+        return count;
+    }
+    @Override public ModConfig config() { return config; }
+    /** 其他平台的消息入口（任意线程）。 */
+    @Override public void deliver(LivePlatform platform, String tag, List<MessageParser.Line> lines) {
+        String shown = tag == null || tag.isBlank() ? platform.tag() : tag;
+        route(lines, shown, System.currentTimeMillis());
     }
 
     /** 直播事件入口（网络线程）。开发测试模组也通过它注入模拟事件，走与真实事件完全相同的路径。 */
@@ -84,29 +135,36 @@ public final class JinkraClient implements ClientModInitializer {
         try {
             List<MessageParser.Line> lines = MessageParser.parse(json, anchor, config);
             if (giftEvent && lines.isEmpty()) giftDiagnostics.report(json, config.giftMessages && config.styles[MessageParser.GIFT].enabled ? "missing-details" : "disabled");
-            int queued = 0, lost = 0;
-            long now = System.currentTimeMillis();
             for (MessageParser.Line line : lines) {
                 if (!account.loggedIn() && line.name().contains("*") && maskedHintShown.compareAndSet(false, true))
                     notice("【Jinkra弹幕姬】匿名连接时B站会隐藏部分用户名（显示为*），扫码登录后可看到完整昵称", 0xAAAAAA);
-                if (line.category() == MessageParser.LIVE) {
-                    // 开播/下播事件常被重复下发，仅在状态变化时显示。
-                    if (line.body().equals(lastLiveState)) continue;
-                    lastLiveState = line.body();
-                }
-                if (line.gift() != null && config.giftMergeSeconds > 0) {
-                    for (MessageParser.Line forced : gifts.offer(line.gift(), now)) enqueue(forced);
-                    queued++;
-                    continue;
-                }
-                if (enqueue(line)) queued++; else lost++;
             }
-            giftDiagnostics.outcome(json, lines.size(), queued, lost, false);
+            // 只连 B站时不加来源标识，保持与旧版一致。
+            int[] result = route(lines, activeConnections() > 1 ? "B站" : "", System.currentTimeMillis());
+            giftDiagnostics.outcome(json, lines.size(), result[0], result[1], false);
         } catch (RuntimeException e) {
             giftDiagnostics.outcome(json, 0, 0, 0, true);
             if (giftEvent) giftDiagnostics.report(json, "parse-error");
             LOG.debug("忽略格式未知的直播消息");
         }
+    }
+    /** 统一处理：开播状态去重、礼物合并、加来源标识后入队。返回 {入队数, 丢弃数}。 */
+    private int[] route(List<MessageParser.Line> lines, String tag, long now) {
+        int queued = 0, lost = 0;
+        for (MessageParser.Line line : lines) {
+            if (line.category() == MessageParser.LIVE) {
+                // 开播/下播事件常被重复下发，仅在状态变化时显示。
+                if (line.body().equals(lastLiveState.put(tag, line.body()))) continue;
+            }
+            if (line.gift() != null && config.giftMergeSeconds > 0) {
+                GiftAggregator aggregator = gifts.computeIfAbsent(tag, ignored -> new GiftAggregator(256));
+                for (MessageParser.Line forced : aggregator.offer(line.gift(), now)) enqueue(forced.withTag(tag));
+                queued++;
+                continue;
+            }
+            if (enqueue(line.withTag(tag))) queued++; else lost++;
+        }
+        return new int[] {queued, lost};
     }
     private boolean enqueue(MessageParser.Line line) {
         if (pending.offer(line)) return true;
@@ -134,16 +192,33 @@ public final class JinkraClient implements ClientModInitializer {
             .append(Text.literal(line.body()).styled(s -> s.withColor(style.bodyColor).withItalic(style.italic)));
     }
     public void preview(int category) { pending.offer(MessageParser.sample(category)); }
-    public void notice(String text, int color) {
+    @Override public void notice(String text, int color) {
         MessageParser.Line line = new MessageParser.Line(text, color);
         if (!notices.offer(line)) { notices.poll(); notices.offer(line); }
     }
-    public void connect(String roomId) {
-        pending.clear(); notices.clear(); gifts.clear(); dropped.set(0); giftDiagnostics.reset();
-        maskedHintShown.set(false); lastLiveState = "";
-        connection.connect(roomId);
+    /** 连接 B站直播间（兼容旧调用）。 */
+    public void connect(String roomId) { connect(BilibiliPlatform.ID, roomId); }
+    public void connect(String platformId, String target) {
+        LiveConnection value = connections.get(platformId);
+        if (value == null) return;
+        if (activeConnections() == 0) { pending.clear(); notices.clear(); dropped.set(0); }
+        GiftAggregator aggregator = gifts.remove(platformId.equals(BilibiliPlatform.ID) ? "B站" : platform(platformId).tag());
+        if (aggregator != null) aggregator.clear();
+        if (platformId.equals(BilibiliPlatform.ID)) { giftDiagnostics.reset(); maskedHintShown.set(false); gifts.remove(""); }
+        lastLiveState.clear();
+        value.connect(target);
     }
-    public void disconnect() { connection.disconnect(); giftDiagnostics.flush(); pending.clear(); gifts.clear(); dropped.set(0); }
+    /** 断开全部平台。 */
+    public void disconnect() {
+        connections.values().forEach(LiveConnection::disconnect);
+        giftDiagnostics.flush(); pending.clear(); gifts.clear(); dropped.set(0);
+    }
+    public void disconnect(String platformId) {
+        LiveConnection value = connections.get(platformId);
+        if (value != null) value.disconnect();
+        if (platformId.equals(BilibiliPlatform.ID)) giftDiagnostics.flush();
+        if (activeConnections() == 0) { pending.clear(); gifts.clear(); dropped.set(0); }
+    }
     public void save() {
         try { config.save(configPath); }
         catch (Exception e) { LOG.warn("配置保存失败", e); notice("【Jinkra弹幕姬】配置保存失败", 0xFF5555); }

@@ -10,13 +10,20 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.util.Arrays;
+import java.util.LinkedHashMap;
+import java.util.Map;
 
 public final class ModConfig {
     private static final Gson GSON = new GsonBuilder().setPrettyPrinting().create();
     /** 2：1.1.5 起写入；低于此版本的文件才执行旧版迁移，避免覆盖用户显式选择的颜色。 */
     public static final int CURRENT_VERSION = 2;
     public int configVersion = CURRENT_VERSION;
+    /** B站直播间房间号（旧版字段，保留以兼容）。 */
     public volatile String roomId = "";
+    /** 配置界面当前选中的平台。 */
+    public volatile String selectedPlatform = "bilibili";
+    /** 其他平台的连接目标（平台 id → 房间号/地址）。 */
+    public Map<String, String> targets = new LinkedHashMap<>();
     public volatile boolean filterDanmaku = false;
     public volatile boolean giftMessages = true;
     public volatile boolean autoReconnect = true;
@@ -66,7 +73,18 @@ public final class ModConfig {
         if (configVersion < CURRENT_VERSION && usernameColor == 0) usernameColor = 0xFFFFFF;
         usernameColor &= 0xFFFFFF;
         if (roomId == null) roomId = "";
+        if (selectedPlatform == null || selectedPlatform.isBlank()) selectedPlatform = "bilibili";
+        targets = targets == null ? new LinkedHashMap<>() : new LinkedHashMap<>(targets);
+        targets.entrySet().removeIf(entry -> entry.getKey() == null || entry.getValue() == null);
         configVersion = CURRENT_VERSION;
+    }
+
+    public synchronized String target(String platformId, String fallback) {
+        if (platformId.equals("bilibili")) return roomId;
+        return targets.getOrDefault(platformId, fallback);
+    }
+    public synchronized void setTarget(String platformId, String value) {
+        if (platformId.equals("bilibili")) roomId = value; else targets.put(platformId, value);
     }
 
     public static ModConfig load(Path path) {
@@ -82,7 +100,7 @@ public final class ModConfig {
         } catch (IOException | RuntimeException e) { JinkraClient.LOG.warn("无法读取弹幕姬配置，使用默认值", e); }
         return new ModConfig();
     }
-    public void save(Path path) throws IOException {
+    public synchronized void save(Path path) throws IOException {
         Files.createDirectories(path.getParent());
         // 先写临时文件再替换，避免游戏崩溃或磁盘满时留下半截配置。
         Path temp = path.resolveSibling(path.getFileName() + ".tmp");

@@ -14,15 +14,21 @@ public final class MessageParser {
         public Line(String text, int color) { this(text, color, -1, "", "", 0, "", text, null); }
         public Line(String text, int color, int category) { this(text, color, category, "", "", 0, "", text, null); }
         public Line(String text, int color, int category, String title, String name, String body) { this(text, color, category, title, "", 0, name, body, null); }
-        static Line of(int category, String title, Medal medal, String name, String body, Gift gift) {
+        public static Line of(int category, String title, Medal medal, String name, String body, Gift gift) {
             String medalText = medal == null ? "" : medal.text();
             return new Line(title + medalText + name + body, COLORS[category], category, title, medalText, medal == null ? 0 : medal.color(), name, body, gift);
+        }
+        /** 加上平台标识（如“[抖音]”），用于同时连接多个平台时区分来源。 */
+        public Line withTag(String tag) {
+            if (tag == null || tag.isEmpty()) return this;
+            String prefix = "[" + tag + "]";
+            return new Line(prefix + text, color, category, category < 0 ? title : prefix + title, medal, medalColor, name, category < 0 ? prefix + body : body, gift);
         }
     }
     /** total=true 表示事件携带的是累计数量（如 COMBO_SEND），否则为本次增量。source 用于跨事件去重。 */
     public record Gift(String user, String name, long count, boolean total, String source) {}
     public record Medal(String name, int level, int color) {
-        String text() { return "[" + name + "|" + level + "] "; }
+        public String text() { return "[" + name + "|" + level + "] "; }
     }
 
     public static final String[] CATEGORY_NAMES = {"普通弹幕", "房管", "主播", "SuperChat", "礼物", "大航海", "进场", "关注/分享", "点赞", "开播/下播"};
@@ -30,7 +36,7 @@ public final class MessageParser {
     public static final int DANMAKU = 0, ADMIN = 1, ANCHOR = 2, SUPER_CHAT = 3, GIFT = 4, GUARD = 5, ENTER = 6, FOLLOW = 7, LIKE = 8, LIVE = 9;
     public static final int WHITE = 0xFFFFFF, GREEN = 0x55FF55, GOLD = 0xFFAA00,
         DARK_RED = 0xAA0000, PURPLE = 0xAA00AA, ORANGE = 0xFF8800, GRAY = 0xAAAAAA, AQUA = 0x55FFFF, PINK = 0xFF55FF, YELLOW = 0xFFFF55;
-    static final int[] COLORS = {WHITE, GREEN, GOLD, DARK_RED, PURPLE, ORANGE, GRAY, AQUA, PINK, YELLOW};
+    public static final int[] COLORS = {WHITE, GREEN, GOLD, DARK_RED, PURPLE, ORANGE, GRAY, AQUA, PINK, YELLOW};
     private static final String[] SAMPLE_TITLES = {"【弹幕】", "【房管】", "【主播】", "【SuperChat ¥30】", "【礼物】", "【大航海】", "【进场】", "【关注】", "【点赞】", "【直播】"};
     private static final String[] SAMPLE_BODIES = {"：你好，Minecraft！", "：你好，Minecraft！", "：你好，Minecraft！", "：你好，Minecraft！",
         " 赠送 小花花 x1个！", " 开通舰长！", " 进入直播间", " 关注了主播", " 为主播点赞了", " 直播间开播了！"};

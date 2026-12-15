@@ -15,7 +15,7 @@ import java.util.concurrent.atomic.AtomicLong;
 import org.slf4j.LoggerFactory;
 
 /** 匿名、只读连接：仅发送认证(op7)和心跳(op2)，从不发送直播弹幕。 */
-public final class BilibiliConnection implements AutoCloseable {
+public final class BilibiliConnection implements dev.jinkra.danmaku.platform.LiveConnection {
     private static final String API = "https://api.live.bilibili.com";
     private final ScheduledExecutorService executor = Executors.newScheduledThreadPool(2, r -> {
         Thread thread = new Thread(r, "Jinkra-Danmaku"); thread.setDaemon(true); return thread;
@@ -39,13 +39,13 @@ public final class BilibiliConnection implements AutoCloseable {
     public void configure(Supplier<BilibiliAccount.Credentials> credentials, BooleanSupplier reconnect) {
         this.credentials = credentials; this.reconnect = reconnect;
     }
-    public String diagnostics() { return "事件 " + events.get() + " / 礼物 " + gifts.get() + " / 心跳 " + heartbeats.get() + " / 异常 " + malformed.get(); }
+    @Override public String diagnostics() { return "事件 " + events.get() + " / 礼物 " + gifts.get() + " / 心跳 " + heartbeats.get() + " / 异常 " + malformed.get(); }
 
     public BilibiliConnection(BiConsumer<JsonObject, Long> messages, BiConsumer<String, Integer> notice) {
         this.messages = messages; this.notice = notice;
     }
-    public String status() { return status; }
-    public synchronized void connect(String roomId) {
+    @Override public String status() { return status; }
+    @Override public synchronized void connect(String roomId) {
         retries = 0;
         start(roomId);
     }
@@ -60,7 +60,7 @@ public final class BilibiliConnection implements AutoCloseable {
         watchdog = executor.schedule(() -> fail(session, "连接或认证超时"), 35, TimeUnit.SECONDS);
         executor.execute(() -> initialize(session, roomId));
     }
-    public synchronized void disconnect() {
+    @Override public synchronized void disconnect() {
         boolean wasActive = active;
         ++generation; stop(); status = "断开";
         if (wasActive) notice.accept("【直播间连接已断开】", 0xAAAAAA);
