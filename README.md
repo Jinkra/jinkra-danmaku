@@ -2,7 +2,7 @@
 
 Minecraft **Fabric 1.20.1** 纯客户端 Mod。使用B站原生 WebSocket 协议，将直播间消息显示在原版 ChatHud；无需修改 Minecraft 服务端。
 
-当前版本：**1.1.4**。
+当前版本：**1.1.5**。
 
 ## 功能
 
@@ -16,7 +16,7 @@ Minecraft **Fabric 1.20.1** 纯客户端 Mod。使用B站原生 WebSocket 协议
 ## 安装
 
 1. 安装 Minecraft 1.20.1、Fabric Loader 0.16.14 或更高版本，以及对应 1.20.1 的 Fabric API。
-2. 将构建产物 `build/libs/jinkra-danmaku-1.1.4.jar` 放入客户端 `mods` 目录，移除旧版本；不要安装 `-sources.jar`。
+2. 将构建产物 `build/libs/jinkra-danmaku-1.1.5.jar` 放入客户端 `mods` 目录，移除旧版本；不要安装 `-sources.jar`。
 3. 进入世界按 **J**，输入数字房间号，点击连接。快捷键可在原版按键设置中修改。
 4. 如需登录，打开“B站扫码登录”，用B站手机客户端扫码确认，返回后重新连接直播间。
 
@@ -88,4 +88,4 @@ tools/LiveProbe.java         手动网络诊断工具
 
 ## 第三方来源与许可证
 
-协议实现参考 `xfgryujk/blivedm`，保留 MIT 声明于 [BLIVEDM-LICENSE.txt](BLIVEDM-LICENSE.txt)。其他来源和依赖见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。项目自有代码尚未指定开源许可证；第三方许可证仅覆盖各自对应部分。
+协议实现参考 `xfgryujk/blivedm`，保留 MIT 声明于 [BLIVEDM-LICENSE.txt](BLIVEDM-LICENSE.txt)。嵌套打包的依赖：Brotli decoder（MIT）、ZXing core（Apache-2.0）、Protobuf Java（BSD-3-Clause）。项目自有代码尚未指定开源许可证；第三方许可证仅覆盖各自对应部分。

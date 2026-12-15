@@ -36,10 +36,10 @@ public final class ConfigScreen extends Screen {
             mod.config.giftMessages = !mod.config.giftMessages; button.setMessage(giftLabel()); mod.save();
         }).dimensions(x, top + 96, 260, 20).build());
         addDrawableChild(ButtonWidget.builder(Text.literal("消息与文字样式"), button -> {
-            mod.config.roomId = room.getText().trim(); mod.save(); client.setScreen(new StyleScreen(this, mod));
+            rememberRoom(); client.setScreen(new StyleScreen(this, mod));
         }).dimensions(x, top + 122, 126, 20).build());
         addDrawableChild(ButtonWidget.builder(Text.literal("B站扫码登录"), button -> {
-            mod.config.roomId = room.getText().trim(); mod.save(); client.setScreen(new LoginScreen(this, mod));
+            rememberRoom(); client.setScreen(new LoginScreen(this, mod));
         }).dimensions(x + 134, top + 122, 126, 20).build());
         addDrawableChild(ButtonWidget.builder(Text.literal("完成"), button -> close()).dimensions(x, top + 194, 260, 20).build());
         setInitialFocus(room);
@@ -56,8 +56,13 @@ public final class ConfigScreen extends Screen {
         context.drawTextWrapped(textRenderer, Text.literal(status), width / 2 - 130, top + 168, 260, 0xCCCCCC);
         super.render(context, mouseX, mouseY, delta);
     }
+    /** 只保存合法或清空的房间号，避免把无效输入写进配置。 */
+    private void rememberRoom() {
+        String value = room.getText().trim();
+        if (value.isEmpty() || value.matches("[1-9][0-9]{0,17}")) { mod.config.roomId = value; mod.save(); }
+    }
     @Override public void close() {
-        mod.config.roomId = room.getText().trim(); mod.save();
+        rememberRoom();
         if (client != null) client.setScreen(parent);
     }
     @Override public boolean shouldPause() { return false; }

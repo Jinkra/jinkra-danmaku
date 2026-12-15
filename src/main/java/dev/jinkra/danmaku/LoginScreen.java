@@ -18,7 +18,8 @@ public final class LoginScreen extends Screen {
     private BitMatrix matrix;
     public LoginScreen(Screen parent, JinkraClient mod) {
         super(Text.literal("B站扫码登录")); this.parent = parent; this.mod = mod;
-        mod.account.start();
+        // 已登录时不自动发起新的扫码流程；需要切换账号可点“刷新二维码”。
+        if (!mod.account.loggedIn()) mod.account.start();
     }
     @Override protected void init() {
         int y = height - 26;

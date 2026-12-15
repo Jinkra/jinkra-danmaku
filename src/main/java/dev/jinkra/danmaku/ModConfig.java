@@ -2,12 +2,19 @@ package dev.jinkra.danmaku;
 
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
 import java.io.IOException;
+import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
 
 public final class ModConfig {
     private static final Gson GSON = new GsonBuilder().setPrettyPrinting().create();
+    /** 2：1.1.5 起写入；低于此版本的文件才执行旧版迁移，避免覆盖用户显式选择的颜色。 */
+    public static final int CURRENT_VERSION = 2;
+    public int configVersion = CURRENT_VERSION;
     public volatile String roomId = "";
     public volatile boolean filterDanmaku = false;
     public volatile boolean giftMessages = true;
@@ -23,6 +30,8 @@ public final class ModConfig {
     public static final class MessageStyle {
         public volatile boolean enabled = true, bold = false, italic = false, underline = false;
         public volatile int color, bodyColor;
+        /** Gson 使用无参构造器，缺失字段保留默认值（否则 enabled 会变成 false）。 */
+        public MessageStyle() { this(0xFFFFFF); }
         public MessageStyle(int color) { this.color = color; this.bodyColor = 0xE0E0E0; }
     }
     public void normalize() {
@@ -31,29 +40,36 @@ public final class ModConfig {
         for (int i = 0; i < 6; i++) {
             if (styles[i] == null) styles[i] = fallback[i];
             styles[i].color &= 0xFFFFFF;
-            // Migrate 1.0/1.1 configs, which had no bodyColor field. Zero was never a useful default.
-            if (styles[i].bodyColor == 0 || styles[i].bodyColor == 0xFFFFFF) styles[i].bodyColor = fallback[i].bodyColor;
+            // 仅迁移旧版文件：1.0/1.1 没有 bodyColor 字段，曾以 0 或白色占位。
+            if (configVersion < CURRENT_VERSION && (styles[i].bodyColor == 0 || styles[i].bodyColor == 0xFFFFFF)) styles[i].bodyColor = fallback[i].bodyColor;
             styles[i].bodyColor &= 0xFFFFFF;
         }
         messagesPerTick = Math.max(1, Math.min(30, messagesPerTick));
-        if (usernameColor == 0) usernameColor = 0xFFFFFF;
+        if (configVersion < CURRENT_VERSION && usernameColor == 0) usernameColor = 0xFFFFFF;
         usernameColor &= 0xFFFFFF;
-        // Older config files may omit this field; Gson then supplies false.
-        // Preserve explicit false in current files, but default a completely empty legacy config to enabled.
-        if (roomId.isBlank() && !filterDanmaku && !superChatNotice && !autoReconnect) giftMessages = true;
+        if (roomId == null) roomId = "";
+        configVersion = CURRENT_VERSION;
     }
 
     public static ModConfig load(Path path) {
         try {
             if (Files.exists(path)) {
-                ModConfig config = GSON.fromJson(Files.readString(path), ModConfig.class);
-                if (config != null) { if (config.roomId == null) config.roomId = ""; config.normalize(); return config; }
+                JsonObject json = JsonParser.parseString(Files.readString(path)).getAsJsonObject();
+                ModConfig config = GSON.fromJson(json, ModConfig.class);
+                if (config != null) {
+                    if (!json.has("configVersion")) config.configVersion = 0;
+                    config.normalize(); return config;
+                }
             }
         } catch (IOException | RuntimeException e) { JinkraClient.LOG.warn("无法读取弹幕姬配置，使用默认值", e); }
         return new ModConfig();
     }
     public void save(Path path) throws IOException {
         Files.createDirectories(path.getParent());
-        Files.writeString(path, GSON.toJson(this));
+        // 先写临时文件再替换，避免游戏崩溃或磁盘满时留下半截配置。
+        Path temp = path.resolveSibling(path.getFileName() + ".tmp");
+        Files.writeString(temp, GSON.toJson(this));
+        try { Files.move(temp, path, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE); }
+        catch (AtomicMoveNotSupportedException e) { Files.move(temp, path, StandardCopyOption.REPLACE_EXISTING); }
     }
 }

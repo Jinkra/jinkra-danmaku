@@ -2,7 +2,7 @@ plugins {
     id 'fabric-loom' version '1.10.5'
     id 'maven-publish'
 }
-version = '1.1.4'
+version = '1.1.5'
 group = 'dev.jinkra'
 base { archivesName = 'jinkra-danmaku' }
 repositories { mavenCentral() }
@@ -29,4 +29,4 @@ processResources {
 tasks.withType(JavaCompile).configureEach { options.release = 17; options.encoding = 'UTF-8' }
 java { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17; withSourcesJar() }
 test { useJUnitPlatform() }
-jar { from('BLIVEDM-LICENSE.txt', 'THIRD_PARTY_NOTICES.md') }
+jar { from('BLIVEDM-LICENSE.txt') }

@@ -3,7 +3,7 @@
   "id": "jinkra_danmaku",
   "version": "${version}",
   "name": "Jinkra弹幕姬",
-  "description": "匿名只读B站直播弹幕，在原版聊天框显示。",
+  "description": "只读B站直播弹幕（匿名或扫码登录），在原版聊天框显示。",
   "authors": ["Jinkra"],
   "environment": "client",
   "entrypoints": { "client": ["dev.jinkra.danmaku.JinkraClient"] },

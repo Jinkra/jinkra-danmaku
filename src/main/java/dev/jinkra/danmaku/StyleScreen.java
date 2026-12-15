@@ -54,7 +54,7 @@ public final class StyleScreen extends Screen {
         renderBackground(context);
         context.drawCenteredTextWithShadow(textRenderer, title, width / 2, y - 17, 0xFFFFFF);
         context.drawTextWithShadow(textRenderer, "聊天框预览", x, y + 242, 0xAAAAAA);
-        context.drawTextWithShadow(textRenderer, mod.styled(new MessageParser.Line("【" + MessageParser.CATEGORY_NAMES[category] + "】用户名：你好！", 0, category)), x, y + 258, 0xFFFFFF);
+        context.drawTextWithShadow(textRenderer, mod.styled(MessageParser.sample(category)), x, y + 258, 0xFFFFFF);
         context.drawTextWithShadow(textRenderer, error, x, y + 274, 0xFF5555);
         super.render(context, mouseX, mouseY, delta);
     }

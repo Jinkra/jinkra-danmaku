@@ -35,7 +35,7 @@ public final class JinkraClient implements ClientModInitializer {
         config = ModConfig.load(configPath);
         connection = new BilibiliConnection((json, anchor) -> {
             giftDiagnostics.received(json);
-            String command = json.has("cmd") && json.get("cmd").isJsonPrimitive() ? json.get("cmd").getAsString().split(":", 2)[0] : "";
+            String command = MessageParser.command(json);
             boolean giftEvent = command.equals("SEND_GIFT") || command.equals("SEND_GIFT_V2") || command.equals("COMBO_SEND");
             try {
                 var lines = MessageParser.parse(json, anchor, config);
@@ -82,7 +82,7 @@ public final class JinkraClient implements ClientModInitializer {
             .append(Text.literal(line.name()).styled(s -> s.withColor(config.usernameColor)))
             .append(Text.literal(line.body()).styled(s -> s.withColor(style.bodyColor).withItalic(style.italic)));
     }
-    public void preview(int category) { pending.offer(new MessageParser.Line("【样式预览】" + MessageParser.CATEGORY_NAMES[category] + "：你好，Minecraft！", 0xFFFFFF, category)); }
+    public void preview(int category) { pending.offer(MessageParser.sample(category)); }
     public void notice(String text, int color) {
         MessageParser.Line line = new MessageParser.Line(text, color);
         if (!notices.offer(line)) { notices.poll(); notices.offer(line); }

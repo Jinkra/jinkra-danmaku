@@ -18,12 +18,14 @@ public final class BilibiliAccount implements AutoCloseable {
     });
     private final HttpClient http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(10)).build();
     private volatile Credentials credentials = new Credentials("", 0, "");
-    private volatile String state = "未登录", qrUrl = "";
+    private volatile String state = "未登录", qrUrl = "", loginName = "";
     private long generation;
     private ScheduledFuture<?> poll;
     public Credentials credentials() { return credentials; }
     public String state() { return state; }
     public String qrUrl() { return qrUrl; }
+    public boolean loggedIn() { return credentials.uid() > 0; }
+    private String idleState() { return loggedIn() ? "已登录：" + loginName : "未登录"; }
     public synchronized void start() {
         cancel(); long attempt = ++generation; state = "正在获取二维码…"; qrUrl = "";
         worker.execute(() -> {
@@ -65,7 +67,8 @@ public final class BilibiliAccount implements AutoCloseable {
             String buvid = cookies.getOrDefault("buvid3", "");
             synchronized (this) {
                 if (generation != attempt) return;
-                credentials = new Credentials(cookie, uid, buvid); state = "已登录：" + nav.get("uname").getAsString(); qrUrl = "";
+                credentials = new Credentials(cookie, uid, buvid); loginName = nav.has("uname") && nav.get("uname").isJsonPrimitive() ? nav.get("uname").getAsString() : String.valueOf(uid);
+                state = idleState(); qrUrl = "";
                 if (poll != null) { poll.cancel(false); poll = null; }
             }
         } catch (Exception e) {
@@ -105,7 +108,8 @@ public final class BilibiliAccount implements AutoCloseable {
         if (generation != attempt) return;
         state = message; qrUrl = ""; if (poll != null) { poll.cancel(false); poll = null; }
     }
-    public synchronized void cancel() { ++generation; if (poll != null) { poll.cancel(false); poll = null; } qrUrl = ""; }
-    public synchronized void logout() { cancel(); credentials = new Credentials("", 0, ""); state = "未登录"; }
+    /** 取消扫码流程，并把状态恢复为当前真实登录状态（而非残留的“请扫码”提示）。 */
+    public synchronized void cancel() { ++generation; if (poll != null) { poll.cancel(false); poll = null; } qrUrl = ""; state = idleState(); }
+    public synchronized void logout() { cancel(); credentials = new Credentials("", 0, ""); loginName = ""; state = "未登录"; }
     @Override public synchronized void close() { logout(); worker.shutdownNow(); }
 }

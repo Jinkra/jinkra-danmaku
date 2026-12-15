@@ -184,9 +184,11 @@ public final class BilibiliConnection implements AutoCloseable {
         try { json = JsonParser.parseString(new String(bytes, StandardCharsets.UTF_8)).getAsJsonObject(); }
         catch (RuntimeException e) { if (operation == 8) fail(session, "认证响应格式错误"); return; }
         if (operation == 8) {
-            if (!json.has("code") || json.get("code").getAsInt() != 0) { fail(session, "匿名认证被拒绝，请稍后重连"); return; }
+            JsonElement code = json.get("code");
+            if (code == null || !code.isJsonPrimitive() || !code.getAsJsonPrimitive().isNumber() || code.getAsInt() != 0) { fail(session, "认证被拒绝，请稍后重连"); return; }
             if (authenticated) return;
-            authenticated = true; status = "已连接"; lastHeartbeat = System.nanoTime();
+            // 认证成功后重置重连计数：否则长时间运行中累计5次断线后将永久不再自动重连。
+            authenticated = true; retries = 0; status = "已连接"; lastHeartbeat = System.nanoTime();
             if (watchdog != null) watchdog.cancel(false);
             notice.accept("【Jinkra弹幕姬】已连接直播间", 0x55FF55);
             heartbeat = executor.scheduleAtFixedRate(() -> {
@@ -198,7 +200,8 @@ public final class BilibiliConnection implements AutoCloseable {
             }, 0, 25, TimeUnit.SECONDS);
         } else if (authenticated) {
             events.incrementAndGet();
-            String command = json.has("cmd") ? json.get("cmd").getAsString() : "";
+            JsonElement cmd = json.get("cmd");
+            String command = cmd != null && cmd.isJsonPrimitive() ? cmd.getAsString() : "";
             if (command.contains("GIFT") || command.equals("COMBO_SEND")) gifts.incrementAndGet();
             try { messages.accept(json, anchor); }
             catch (RuntimeException e) { malformed.incrementAndGet(); }
