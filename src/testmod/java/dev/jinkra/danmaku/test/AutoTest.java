@@ -25,7 +25,8 @@ public final class AutoTest implements ClientModInitializer {
     private final List<Step> steps = new ArrayList<>();
     private int index, wait = 100, failures;
     private boolean retry;
-    private FakeBridge bridge;
+    private FakeBridge bridge, lateBridge;
+    private int deadPort, waited;
     private record Step(String name, int waitAfter, java.util.function.Consumer<MinecraftClient> action) {}
     private void step(String name, int waitAfter, java.util.function.Consumer<MinecraftClient> action) { steps.add(new Step(name, waitAfter, action)); }
 
@@ -78,7 +79,66 @@ public final class AutoTest implements ClientModInitializer {
                 check("多平台同时连接时显示来源标识", String.join("\n", lines).contains("[B站]【") && String.join("\n", lines).contains("[抖音]【弹幕】抖音观众：B站和抖音一起看！"));
             });
         }
-        step("断开全部", 20, c -> { c.setScreen(null); mod().disconnect(); });
+        // ---------- 扩展平台（其他模组通过 entrypoint 注册） ----------
+        step("扩展平台注册与容错", 1, c -> {
+            List<String> ids = mod().platforms().stream().map(p -> p.id()).toList();
+            report.add("已注册平台：" + ids);
+            check("扩展平台加载，异常/非法/重复的注册被忽略", ids.equals(List.of("bilibili", "bridge", "autotest")));
+        });
+        step("配置界面按钮切换平台", 10, c -> {
+            mod().config.selectedPlatform = "bilibili";
+            ConfigScreen screen = new ConfigScreen(null, mod());
+            c.setScreen(screen);
+            press(c, 0); press(c, 0);
+            check("平台按钮循环切换到扩展平台", mod().config.selectedPlatform.equals("autotest"));
+        });
+        step("截图", 1, c -> shot(c, "12_config_extension"));
+        step("连接扩展平台", 80, c -> { c.setScreen(null); c.inGameHud.getChatHud().clear(false); mod().connect("autotest", "频道A"); });
+        step("打开聊天框", 15, c -> c.setScreen(new ChatScreen("")));
+        step("截图并校验", 1, c -> {
+            shot(c, "13_chat_extension");
+            List<String> lines = chat(c);
+            String all = String.join("\n", lines);
+            report.add("扩展平台聊天框内容（" + lines.size() + " 行，新→旧）：");
+            lines.forEach(line -> report.add("  | " + line));
+            check("扩展平台消息带来源与勋章", all.contains("[扩展]【弹幕】[扩展团|4] 扩展用户：来自频道A的消息"));
+            check("扩展平台礼物按增量合并为 x4", count(lines, "扩展土豪 赠送 火箭 x4个！") == 1);
+            check("扩展平台自定义标识被清理并截断", all.contains("[自定义标签很长很]【关注】改标签用户 关注了主播"));
+            check("越界分类与格式码行被丢弃", !all.contains("越界分类") && !all.contains("带格式码"));
+            check("扩展连接返回 null 诊断不崩溃", mod().connection("autotest").diagnostics().isEmpty());
+        });
+        // ---------- 桥接自动重试 ----------
+        step("桥接目标未启动时进入等待", 30, c -> {
+            c.setScreen(null); mod().disconnect();
+            mod().config.autoReconnect = true;
+            try (java.net.ServerSocket probe = new java.net.ServerSocket(0)) { deadPort = probe.getLocalPort(); } catch (Exception e) { throw new IllegalStateException(e); }
+            mod().connect("bridge", "ws://127.0.0.1:" + deadPort);
+        });
+        step("启动迟到的抓取工具", 0, c -> {
+            check("目标未启动时状态为等待重试（" + mod().connection("bridge").status() + "）", mod().connection("bridge").status().startsWith("等待桥接"));
+            try { lateBridge = new FakeBridge(deadPort); } catch (Exception e) { throw new IllegalStateException(e); }
+            waited = 0;
+        });
+        step("等待自动连上", 0, c -> { if (!mod().connection("bridge").connected() && ++waited < 300) retry = true; });
+        step("校验自动重连", 1, c -> {
+            check("抓取工具晚启动后自动连上（约 " + waited * 5 / 20 + " 秒）", mod().connection("bridge").connected() && lateBridge.clients() > 0);
+            lateBridge.send("{\"platform\":\"douyin\",\"type\":\"danmaku\",\"user\":\"重连后\",\"content\":\"消息正常\"}");
+        });
+        step("关闭抓取工具后的状态", 40, c -> lateBridge.close());
+        step("校验断线重试", 1, c -> check("抓取工具关闭后转为等待重试（" + mod().connection("bridge").status() + "）", mod().connection("bridge").status().startsWith("等待桥接")));
+        step("关闭自动重连时不重试", 40, c -> {
+            mod().disconnect(); mod().config.autoReconnect = false;
+            mod().connect("bridge", "ws://127.0.0.1:" + deadPort);
+        });
+        step("校验", 1, c -> {
+            check("关闭自动重连时连接失败即断开（" + mod().connection("bridge").status() + "）", mod().connection("bridge").status().startsWith("断开："));
+            mod().config.autoReconnect = true;
+        });
+        step("非法地址被拒绝", 1, c -> {
+            mod().connect("bridge", "http://127.0.0.1:1");
+            check("非法桥接地址不发起连接", mod().connection("bridge").status().startsWith("断开"));
+        });
+        step("断开全部", 20, c -> { c.setScreen(null); mod().disconnect(); mod().config.selectedPlatform = "bilibili"; mod().save(); });
         step("桥接断开后状态", 1, c -> {
             check("断开后桥接状态为断开", mod().connection("bridge").status().equals("断开"));
             bridge.close();
@@ -203,6 +263,12 @@ public final class AutoTest implements ClientModInitializer {
         check("Data 为字符串的变体", all.contains("字符串Data：兼容嵌套字符串"));
         check("通用格式按平台加标识", all.contains("[快手]【弹幕】快手用户：通用格式也能接"));
         check("统计类与异常数据被忽略", !all.contains("OnlineUserCount") && !all.contains("不是JSON"));
+    }
+    /** 按下当前界面第 index 个按钮。 */
+    private static void press(MinecraftClient c, int index) {
+        List<net.minecraft.client.gui.widget.ButtonWidget> buttons = c.currentScreen.children().stream()
+            .filter(e -> e instanceof net.minecraft.client.gui.widget.ButtonWidget).map(e -> (net.minecraft.client.gui.widget.ButtonWidget) e).toList();
+        buttons.get(index).onPress();
     }
     private static int count(List<String> lines, String text) { int n = 0; for (String l : lines) if (l.contains(text)) n++; return n; }
     @SuppressWarnings("unchecked")

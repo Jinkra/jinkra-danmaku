@@ -8,6 +8,7 @@ import dev.jinkra.danmaku.platform.BilibiliPlatform;
 import dev.jinkra.danmaku.platform.BridgePlatform;
 import dev.jinkra.danmaku.platform.LiveConnection;
 import dev.jinkra.danmaku.platform.LivePlatform;
+import dev.jinkra.danmaku.platform.SafePlatform;
 import net.fabricmc.api.ClientModInitializer;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientLifecycleEvents;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
@@ -95,15 +96,21 @@ public final class JinkraClient implements ClientModInitializer, LivePlatform.Ho
         BilibiliPlatform bilibili = new BilibiliPlatform(this);
         platforms.add(bilibili);
         platforms.add(new BridgePlatform());
-        try {
-            for (LivePlatform extra : FabricLoader.getInstance().getEntrypoints(PLATFORM_ENTRYPOINT, LivePlatform.class)) {
-                if (extra.id() == null || !extra.id().matches("[a-z0-9_.-]{1,32}") || platform(extra.id()) != null) { LOG.warn("忽略标识无效或重复的直播平台：{}", extra.id()); continue; }
+        // 逐个加载：某个模组的平台类出错（类型不符、构造异常）时不影响其他平台。
+        for (var container : FabricLoader.getInstance().getEntrypointContainers(PLATFORM_ENTRYPOINT, LivePlatform.class)) {
+            String owner = container.getProvider().getMetadata().getId();
+            try {
+                SafePlatform extra = SafePlatform.wrap(container.getEntrypoint());
+                if (extra == null || platform(extra.id()) != null) { LOG.warn("忽略模组 {} 注册的直播平台：标识无效、信息缺失或与已有平台重复", owner); continue; }
                 platforms.add(extra);
-            }
-        } catch (RuntimeException e) { LOG.warn("加载扩展直播平台失败", e); }
+                LOG.info("已加载模组 {} 注册的直播平台：{}", owner, extra.name());
+            } catch (RuntimeException | LinkageError e) { LOG.warn("加载模组 {} 注册的直播平台失败", owner, e); }
+        }
         for (LivePlatform platform : platforms) {
-            try { connections.put(platform.id(), platform.create(this)); }
-            catch (RuntimeException e) { LOG.warn("直播平台 {} 初始化失败", platform.id(), e); }
+            try {
+                LiveConnection created = platform.create(this);
+                if (created != null) connections.put(platform.id(), created);
+            } catch (RuntimeException | LinkageError e) { LOG.warn("直播平台 {} 初始化失败", platform.id(), e); }
         }
         platforms.removeIf(platform -> !connections.containsKey(platform.id()));
         connection = (BilibiliConnection) connections.get(BilibiliPlatform.ID);
@@ -123,8 +130,13 @@ public final class JinkraClient implements ClientModInitializer, LivePlatform.Ho
     @Override public ModConfig config() { return config; }
     /** 其他平台的消息入口（任意线程）。 */
     @Override public void deliver(LivePlatform platform, String tag, List<MessageParser.Line> lines) {
-        String shown = tag == null || tag.isBlank() ? platform.tag() : tag;
-        route(lines, shown, System.currentTimeMillis());
+        if (lines == null || lines.isEmpty()) return;
+        String clean = SafePlatform.text(tag, 8);
+        String shown = clean.isBlank() ? (platform == null ? "" : platform.tag()) : clean;
+        // 扩展平台可能交来不合法的行：分类越界会在渲染时越界访问样式数组，必须在入队前丢弃。
+        List<MessageParser.Line> valid = new ArrayList<>(lines.size());
+        for (MessageParser.Line line : lines) if (MessageParser.isValid(line)) valid.add(line);
+        route(valid, shown, System.currentTimeMillis());
     }
 
     /** 直播事件入口（网络线程）。开发测试模组也通过它注入模拟事件，走与真实事件完全相同的路径。 */

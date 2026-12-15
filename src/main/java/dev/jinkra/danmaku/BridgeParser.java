@@ -88,7 +88,7 @@ public final class BridgeParser {
         MessageParser.Medal medal = null;
         JsonObject medalJson = object(root, "medal");
         if (integer(medalJson, "level", 0) > 0 && !string(medalJson, "name").isBlank())
-            medal = new MessageParser.Medal(limit(MessageParser.clean(string(medalJson, "name")), 12), integer(medalJson, "level", 0), integer(medalJson, "color", DOUYIN_MEDAL) & 0xFFFFFF);
+            medal = new MessageParser.Medal(limit(MessageParser.clean(string(medalJson, "name")), 12), integer(medalJson, "level", 0), color(medalJson, DOUYIN_MEDAL));
         MessageParser.Line line = switch (type) {
             case "danmaku", "chat", "comment" -> content.isBlank() || name.isBlank() ? null : MessageParser.Line.of(MessageParser.DANMAKU, "【弹幕】", medal, name, "：" + content, null);
             case "superchat", "sc" -> content.isBlank() || name.isBlank() ? null : MessageParser.Line.of(MessageParser.SUPER_CHAT, "【SuperChat】", medal, name, "：" + content, null);
@@ -153,6 +153,16 @@ public final class BridgeParser {
         JsonElement element = get(object, key);
         try { return element != null && element.isJsonPrimitive() ? Math.max(0, Math.min(1_000_000, element.getAsLong())) : fallback; }
         catch (RuntimeException e) { return fallback; }
+    }
+    /** 颜色可为数字或 "#RRGGBB" 字符串；不做数量上限截断。 */
+    private static int color(JsonObject object, int fallback) {
+        JsonElement element = get(object, "color");
+        if (element == null || !element.isJsonPrimitive()) return fallback;
+        try {
+            String text = element.getAsString().trim();
+            if (text.startsWith("#")) return Integer.parseInt(text.substring(1), 16) & 0xFFFFFF;
+            return (int) (element.getAsLong() & 0xFFFFFF);
+        } catch (RuntimeException e) { return fallback; }
     }
     private static int integer(JsonObject object, String key, int fallback) { return (int) Math.min(Integer.MAX_VALUE, longValue(object, key, fallback)); }
     private static boolean bool(JsonObject object, String key) {

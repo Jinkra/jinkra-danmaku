@@ -1,6 +1,9 @@
 package dev.jinkra.danmaku;
 
 import dev.jinkra.danmaku.platform.BridgePlatform;
+import dev.jinkra.danmaku.platform.LiveConnection;
+import dev.jinkra.danmaku.platform.LivePlatform;
+import dev.jinkra.danmaku.platform.SafePlatform;
 import org.junit.jupiter.api.Test;
 import java.util.List;
 import static org.junit.jupiter.api.Assertions.*;
@@ -98,5 +101,55 @@ class BridgeTest {
         assertEquals("[抖音]已连接", notice.withTag("抖音").text());
         assertEquals("[抖音]已连接", notice.withTag("抖音").body());
         assertSame(notice, notice.withTag(""));
+    }
+    @Test void genericMedalColorNotClamped() {
+        assertEquals(0xFFFFFF, parse("{\"type\":\"danmaku\",\"user\":\"A\",\"content\":\"x\",\"medal\":{\"name\":\"团\",\"level\":2,\"color\":16777215}}").get(0).medalColor());
+        assertEquals(0x12ABEF, parse("{\"type\":\"danmaku\",\"user\":\"A\",\"content\":\"x\",\"medal\":{\"name\":\"团\",\"level\":2,\"color\":\"#12abef\"}}").get(0).medalColor());
+        assertEquals(0xFE2C55, parse("{\"type\":\"danmaku\",\"user\":\"A\",\"content\":\"x\",\"medal\":{\"name\":\"团\",\"level\":2,\"color\":\"坏\"}}").get(0).medalColor());
+    }
+    private static class Stub implements LivePlatform {
+        String id = "stub", name = "桩", tag = "桩";
+        @Override public String id() { return id; }
+        @Override public String name() { return name; }
+        @Override public String tag() { return tag; }
+        @Override public String targetLabel() { return null; }
+        @Override public String defaultTarget() { return null; }
+        @Override public String validate(String target) { throw new IllegalStateException(); }
+        @Override public LiveConnection create(Host host) {
+            return new LiveConnection() {
+                @Override public void connect(String target) { throw new IllegalStateException(); }
+                @Override public void disconnect() { }
+                @Override public String status() { return null; }
+                @Override public String diagnostics() { throw new IllegalStateException(); }
+                @Override public void close() { }
+            };
+        }
+    }
+    @Test void safePlatformIsolatesBrokenExtensions() {
+        Stub stub = new Stub();
+        SafePlatform safe = SafePlatform.wrap(stub);
+        assertNotNull(safe);
+        assertEquals("连接目标", safe.targetLabel());
+        assertEquals("", safe.defaultTarget());
+        assertNotNull(safe.validate("x"));
+        LiveConnection connection = safe.create(null);
+        assertDoesNotThrow(() -> connection.connect("x"));
+        assertEquals("断开", connection.status());
+        assertEquals("", connection.diagnostics());
+        assertFalse(connection.connected());
+        Stub badId = new Stub(); badId.id = "Bad ID"; assertNull(SafePlatform.wrap(badId));
+        Stub noName = new Stub(); noName.name = null; assertNull(SafePlatform.wrap(noName));
+        Stub blankTag = new Stub(); blankTag.tag = "§c"; assertNull(SafePlatform.wrap(blankTag));
+        Stub longName = new Stub(); longName.tag = "§a很长很长很长很长的标签"; assertEquals("很长很长很长很长", SafePlatform.wrap(longName).tag());
+    }
+    @Test void lineValidation() {
+        assertTrue(MessageParser.isValid(MessageParser.sample(MessageParser.GIFT)));
+        assertTrue(MessageParser.isValid(new MessageParser.Line("提示", 0xFFFFFF)));
+        assertFalse(MessageParser.isValid(null));
+        assertFalse(MessageParser.isValid(new MessageParser.Line("越界", 0xFFFFFF, MessageParser.CATEGORY_COUNT)));
+        assertFalse(MessageParser.isValid(new MessageParser.Line("越界", 0xFFFFFF, -2)));
+        assertFalse(MessageParser.isValid(new MessageParser.Line("§c格式码", 0xFFFFFF)));
+        assertFalse(MessageParser.isValid(new MessageParser.Line(null, 0, -1, "", "", 0, "", "", null)));
+        assertFalse(MessageParser.isValid(new MessageParser.Line("x", 0, MessageParser.GIFT, "", "", 0, "", "x", new MessageParser.Gift(null, "g", 1, false, "s"))));
     }
 }

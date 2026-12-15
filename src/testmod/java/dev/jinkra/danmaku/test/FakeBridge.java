@@ -11,6 +11,7 @@ import java.util.concurrent.*;
 final class FakeBridge implements AutoCloseable {
     private final ServerSocket server;
     private final List<OutputStream> clients = new CopyOnWriteArrayList<>();
+    private final List<Socket> sockets = new CopyOnWriteArrayList<>();
     private final ExecutorService executor = Executors.newCachedThreadPool(r -> { Thread t = new Thread(r, "FakeBridge"); t.setDaemon(true); return t; });
 
     FakeBridge(int port) throws IOException {
@@ -24,6 +25,7 @@ final class FakeBridge implements AutoCloseable {
         while (!server.isClosed()) {
             try {
                 Socket socket = server.accept();
+                sockets.add(socket);
                 executor.execute(() -> handshake(socket));
             } catch (IOException e) { return; }
         }
@@ -58,6 +60,9 @@ final class FakeBridge implements AutoCloseable {
     }
     @Override public void close() {
         try { server.close(); } catch (IOException ignored) { }
+        // 模拟抓取工具退出：同时断开已建立的连接。
+        for (Socket socket : sockets) { try { socket.close(); } catch (IOException ignored) { } }
+        clients.clear();
         executor.shutdownNow();
     }
 }

@@ -4,6 +4,20 @@
   "version": "0.0.0",
   "name": "Jinkra弹幕姬 自动化测试",
   "environment": "client",
-  "entrypoints": { "client": ["dev.jinkra.danmaku.test.AutoTest"] },
-  "depends": { "jinkra_danmaku": "*" }
+  "entrypoints": {
+    "client": [
+      "dev.jinkra.danmaku.test.AutoTest"
+    ],
+    "jinkra_danmaku:platform": [
+      "dev.jinkra.danmaku.test.TestPlatforms$Throwing",
+      "dev.jinkra.danmaku.test.TestPlatforms$Good",
+      "dev.jinkra.danmaku.test.TestPlatforms$BadId",
+      "dev.jinkra.danmaku.test.TestPlatforms$Duplicate",
+      "dev.jinkra.danmaku.test.TestPlatforms$NullName",
+      "dev.jinkra.danmaku.test.TestPlatforms$BrokenCreate"
+    ]
+  },
+  "depends": {
+    "jinkra_danmaku": "*"
+  }
 }

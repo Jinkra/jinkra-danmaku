@@ -84,7 +84,7 @@ Linux/macOS 使用 `./gradlew`。首次构建需访问 Fabric Maven、Terraforme
   {"platform":"kuaishou","type":"gift","user":"昵称","gift":"棒棒糖","count":3,"total":false}
   ```
 
-  `type`：danmaku / superchat / gift / guard / enter / follow / share / like / live。`platform` 决定来源标识（douyin→抖音、kuaishou→快手、huya→虎牙、douyu→斗鱼……，其他值原样显示）。礼物的 `total=true` 表示 `count` 是连击累计值。
+  勋章 `color` 可为数字或 `"#RRGGBB"`。`type`：danmaku / superchat / gift / guard / enter / follow / share / like / live。`platform` 决定来源标识（douyin→抖音、kuaishou→快手、huya→虎牙、douyu→斗鱼……，其他值原样显示）。礼物的 `total=true` 表示 `count` 是连击累计值。
 
 桥接消息同样经过过滤、分类开关、样式、礼物合并和 `§` 格式码清理。单条消息上限 256 KB，二进制帧忽略。抓取工具的稳定性和合规性由该工具及其使用者负责。
 
@@ -97,6 +97,8 @@ Linux/macOS 使用 `./gradlew`。首次构建需访问 Fabric Maven、Terraforme
 ```
 
 平台需提供 id、显示名、目标校验和 `LiveConnection`（连接/断开/状态/诊断），把解析好的 `MessageParser.Line` 交给 `Host.deliver(...)`；队列、过滤、礼物合并、来源标识和显示由弹幕姬统一处理。注册的平台会出现在配置界面的“平台”切换中。
+
+容错：扩展平台按模组逐个加载，标识不合法（仅限 `a-z0-9_.-`，最长32）、名称/标识为空、与已有平台重复、构造或创建连接抛异常的平台会被跳过并写入日志，不影响其他平台；名称和标识会清理 `§` 格式码并截断；连接方法的异常和空返回值被隔离；`deliver` 交来的行中分类越界、字段为空或含 `§` 的会被丢弃（请用 `MessageParser.Line.of(...)` 和 `MessageParser.clean(...)` 构造）。
 
 ## 代码结构
 

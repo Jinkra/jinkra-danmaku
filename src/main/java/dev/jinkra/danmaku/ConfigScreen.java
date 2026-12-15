@@ -74,9 +74,16 @@ public final class ConfigScreen extends BaseScreen {
         LiveConnection connection = mod.connection(platform.id());
         context.drawCenteredTextWithShadow(textRenderer, title, width / 2, top - 14, 0xFFFFFF);
         context.drawTextWithShadow(textRenderer, platform.targetLabel(), x, top + 25, 0xFFFFFF);
-        String info = platform.id().equals("bilibili") ? mod.account.state() : "需在本机运行弹幕抓取工具（如 BarrageGrab）";
+        String info = switch (platform.id()) {
+            case "bilibili" -> mod.account.state();
+            case "bridge" -> "需在本机运行弹幕抓取工具（如 BarrageGrab）";
+            default -> "扩展平台：" + platform.name();
+        };
         context.drawTextWithShadow(textRenderer, textRenderer.trimToWidth(info, 260), x, top + 156, 0xCCCCCC);
-        context.drawTextWithShadow(textRenderer, textRenderer.trimToWidth(connection.diagnostics() + others(platform), 260), x, top + 167, 0xCCCCCC);
+        String others = others(platform);
+        String diagnostics = connection.diagnostics();
+        String line = diagnostics.isEmpty() ? others : others.isEmpty() ? diagnostics : diagnostics + "  |  " + others;
+        context.drawTextWithShadow(textRenderer, textRenderer.trimToWidth(line, 260), x, top + 167, 0xCCCCCC);
         String status = !validation.isEmpty() ? validation
             : client != null && client.world == null ? "请先进入世界，再连接直播间" : "状态：" + connection.status();
         var lines = textRenderer.wrapLines(Text.literal(status), 260);
@@ -88,7 +95,7 @@ public final class ConfigScreen extends BaseScreen {
         for (LivePlatform other : mod.platforms()) {
             if (other == current) continue;
             String status = mod.connection(other.id()).status();
-            if (!status.startsWith("断开")) text.append(text.isEmpty() ? "  |  " : "，").append(other.tag()).append(status.equals("已连接") ? "已连接" : "连接中");
+            if (!status.startsWith("断开")) text.append(text.isEmpty() ? "" : "，").append(other.tag()).append(status.equals("已连接") ? "已连接" : "连接中");
         }
         return text.toString();
     }

@@ -72,6 +72,13 @@ public final class MessageParser {
         r += (int) Math.round((255 - r) * mix); g += (int) Math.round((255 - g) * mix); b += (int) Math.round((255 - b) * mix);
         return r << 16 | g << 8 | b;
     }
+    /** 扩展平台交来的行是否可以安全显示（分类不越界、字段非空、不含 § 格式码）。 */
+    public static boolean isValid(Line line) {
+        return line != null && line.category() >= -1 && line.category() < MessageParser.CATEGORY_COUNT
+            && line.text() != null && line.title() != null && line.medal() != null && line.name() != null && line.body() != null
+            && line.text().indexOf('\u00a7') < 0 && line.name().indexOf('\u00a7') < 0 && line.body().indexOf('\u00a7') < 0 && line.title().indexOf('\u00a7') < 0
+            && (line.gift() == null || line.gift().user() != null && line.gift().name() != null && line.gift().source() != null);
+    }
     /** 事件名去掉 ":" 后缀；cmd 缺失或不是字符串时返回空串。 */
     public static String command(JsonObject root) { return string(root, "cmd").split(":", 2)[0]; }
 
